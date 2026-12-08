@@ -8,6 +8,8 @@ import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.Context
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelUuid
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -64,10 +66,13 @@ class BleManager(private val context: Context) {
     private var charImg: BluetoothGattCharacteristic? = null
     private var negotiatedMtu = 23
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+
     private data class WriteOp(
         val char: BluetoothGattCharacteristic? = null,
         val desc: BluetoothGattDescriptor? = null,
         val data: ByteArray,
+        var retries: Int = 0,
         val onDone: (() -> Unit)? = null
     )
 
@@ -163,13 +168,12 @@ class BleManager(private val context: Context) {
 
             _connState.value = BleConnState.CONNECTED
 
-            // Enable notifications on CHAR_STATUS, then read initial status & sync real-time clock
+            // Enable notifications on CHAR_STATUS, then sync real-time clock (which triggers a status notify)
             charStatus?.let { st ->
                 g.setCharacteristicNotification(st, true)
                 st.getDescriptor(CCCD_UUID)?.let { desc ->
                     enqueueOp(WriteOp(desc = desc, data = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) {
                         syncClock()
-                        g.readCharacteristic(st)
                     })
                 }
             }
@@ -202,11 +206,11 @@ class BleManager(private val context: Context) {
         }
 
         override fun onCharacteristicWrite(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) {
-            finishCurrentOp()
+            finishCurrentOp(status)
         }
 
         override fun onDescriptorWrite(g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int) {
-            finishCurrentOp()
+            finishCurrentOp(status)
         }
     }
 
@@ -234,53 +238,88 @@ class BleManager(private val context: Context) {
     private fun enqueueOp(op: WriteOp) {
         synchronized(writeQueue) {
             writeQueue.addLast(op)
-            if (!writeInFlight) pumpQueue()
+            if (!writeInFlight) {
+                mainHandler.post { pumpQueue() }
+            }
         }
     }
 
-    private fun finishCurrentOp() {
+    private fun finishCurrentOp(status: Int) {
         var doneCb: (() -> Unit)? = null
+        var abortErr: Int? = null
         synchronized(writeQueue) {
-            if (writeQueue.isNotEmpty()) {
-                doneCb = writeQueue.removeFirst().onDone
+            if (status != BluetoothGatt.GATT_SUCCESS) {
+                writeQueue.clear()
+                writeInFlight = false
+                abortErr = status
+            } else {
+                if (writeQueue.isNotEmpty()) {
+                    doneCb = writeQueue.removeFirst().onDone
+                }
+                writeInFlight = false
+                if (writeQueue.isNotEmpty()) {
+                    mainHandler.post { pumpQueue() }
+                }
             }
-            writeInFlight = false
-            pumpQueue()
         }
-        doneCb?.invoke()
+        if (abortErr != null) {
+            _uploadProgress.value = null
+            _toastMsg.value = "BLE write error ($abortErr)"
+        } else {
+            doneCb?.invoke()
+        }
     }
 
     private fun pumpQueue() {
         val g = gatt ?: return
-        if (writeInFlight || writeQueue.isEmpty()) return
-        val op = writeQueue.first()
-        writeInFlight = true
+        val op: WriteOp
+        synchronized(writeQueue) {
+            if (writeInFlight || writeQueue.isEmpty()) return
+            op = writeQueue.first()
+            writeInFlight = true
+        }
 
-        val ok = when {
-            op.char != null -> {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    g.writeCharacteristic(op.char, op.data, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) == BluetoothStatusCodes.SUCCESS
-                } else {
-                    op.char.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
-                    op.char.value = op.data
-                    g.writeCharacteristic(op.char)
+        val ok = try {
+            when {
+                op.char != null -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        g.writeCharacteristic(op.char, op.data, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) == BluetoothStatusCodes.SUCCESS
+                    } else {
+                        op.char.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                        op.char.value = op.data
+                        g.writeCharacteristic(op.char)
+                    }
                 }
-            }
-            op.desc != null -> {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    g.writeDescriptor(op.desc, op.data) == BluetoothStatusCodes.SUCCESS
-                } else {
-                    op.desc.value = op.data
-                    g.writeDescriptor(op.desc)
+                op.desc != null -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        g.writeDescriptor(op.desc, op.data) == BluetoothStatusCodes.SUCCESS
+                    } else {
+                        op.desc.value = op.data
+                        g.writeDescriptor(op.desc)
+                    }
                 }
+                else -> false
             }
-            else -> false
+        } catch (_: Exception) {
+            false
         }
 
         if (!ok) {
-            writeQueue.removeFirst()
-            writeInFlight = false
-            pumpQueue()
+            var gaveUp = false
+            synchronized(writeQueue) {
+                writeInFlight = false
+                if (op.retries < 10) {
+                    op.retries++
+                    mainHandler.postDelayed({ pumpQueue() }, 30L)
+                } else {
+                    writeQueue.clear()
+                    gaveUp = true
+                }
+            }
+            if (gaveUp) {
+                _uploadProgress.value = null
+                _toastMsg.value = "BLE busy — retry upload"
+            }
         }
     }
 

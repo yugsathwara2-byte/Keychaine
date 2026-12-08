@@ -24,10 +24,10 @@ public:
   void selectGalleryIndex(int16_t index);
   void notifyStatus();
 
-  // Internal hooks invoked by BLE callbacks
+  // Internal hooks invoked by BLE callbacks (Core 0)
   void onBleConnect();
   void onBleDisconnect();
-  void enqueueCommand(const String& cmd);
+  void enqueueCommand(const char* cmd, size_t len);
   void handleImagePacket(const uint8_t* data, size_t len);
 
   std::function<void()> onSettingsChanged;
@@ -37,6 +37,7 @@ public:
 
 private:
   void processCommand(const String& cmd);
+  void processImagePacket(const uint8_t* data, size_t len);
   String buildStatusJson();
   String sanitizeFilename(const String& raw);
 
@@ -51,30 +52,31 @@ private:
   volatile uint32_t _uploadingUntilMs = 0;
   uint32_t _lastNotifyMs = 0;
 
-  // Thread-safe command queue from BLE task (Core 0) -> loop() (Core 1)
+  // Fixed-size command queue (zero heap alloc inside critical sections)
   static constexpr int CMD_QUEUE_CAP = 8;
-  String _cmdQueue[CMD_QUEUE_CAP];
+  static constexpr int CMD_MAX_LEN   = 64;
+  char _cmdQueue[CMD_QUEUE_CAP][CMD_MAX_LEN] = {};
   volatile int _cmdHead = 0;
   volatile int _cmdTail = 0;
   portMUX_TYPE _cmdMux = portMUX_INITIALIZER_UNLOCKED;
 
-  // Thread-safe binary image packet ring buffer from BLE task (Core 0) -> loop() (Core 1)
-  // Keeps LittleFS flash I/O completely out of Bluedroid's BTC_TASK!
+  // Binary image packet ring buffer from BLE task (Core 0) -> loop() (Core 1)
   struct ImgPkt {
     uint16_t len;
-    uint8_t  data[512];
+    uint8_t  data[260];
   };
-  static constexpr int IMG_QUEUE_CAP = 20;
+  static constexpr int IMG_QUEUE_CAP = 12;
   ImgPkt* _imgQueue = nullptr;
   volatile int _imgHead = 0;
   volatile int _imgTail = 0;
   portMUX_TYPE _imgMux = portMUX_INITIALIZER_UNLOCKED;
 
-  void processImagePacket(const uint8_t* data, size_t len);
-
-  // Active image upload state (accessed only from loop() on Core 1)
-  File _uploadFile;
-  String _uploadPath;
-  size_t _expectedSize = 0;
-  size_t _receivedSize = 0;
+  // 4 KB RAM staging buffer (writes aligned 4 KB blocks to LittleFS on Core 1, saving >110 KB RAM)
+  static constexpr size_t STAGE_BUF_SIZE = 4096;
+  uint8_t* _stageBuf = nullptr;
+  size_t   _stageLen = 0;
+  File     _uploadFile;
+  String   _uploadPath;
+  size_t   _expectedSize = 0;
+  size_t   _receivedSize = 0;
 };

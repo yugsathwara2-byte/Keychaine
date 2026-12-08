@@ -3,6 +3,7 @@
 #include <BLEServer.h>
 #include <BLEUtils.h>
 #include <BLE2902.h>
+#include <esp_bt.h>
 #include <sys/time.h>
 #include <time.h>
 #include <vector>
@@ -12,6 +13,8 @@ static BLECharacteristic* gCharCmd    = nullptr;
 static BLECharacteristic* gCharStatus = nullptr;
 static BLECharacteristic* gCharImg    = nullptr;
 static BleService*        gOwner      = nullptr;
+
+static constexpr size_t EXPECTED_IMG_BYTES = (size_t)SCREEN_W * SCREEN_H * 2; // 115200
 
 class KeychainServerCallbacks : public BLEServerCallbacks {
   void onConnect(BLEServer* pServer) override {
@@ -28,11 +31,12 @@ class CmdCallbacks : public BLECharacteristicCallbacks {
   void onWrite(BLECharacteristic* pChar) override {
     if (!gOwner) return;
 #if defined(ESP_ARDUINO_VERSION) && (ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(3, 0, 0))
-    String rx = pChar->getValue();
-    if (rx.length() > 0) gOwner->enqueueCommand(rx);
+    const uint8_t* data = pChar->getData();
+    size_t len = pChar->getLength();
+    if (data && len > 0) gOwner->enqueueCommand((const char*)data, len);
 #else
     std::string rx = pChar->getValue();
-    if (!rx.empty()) gOwner->enqueueCommand(String(rx.c_str()));
+    if (!rx.empty()) gOwner->enqueueCommand(rx.data(), rx.length());
 #endif
   }
 };
@@ -62,6 +66,9 @@ void BleService::begin(UiState* uiState, PortalSettings* settings) {
   if (!_imgQueue) {
     _imgQueue = (ImgPkt*)calloc(IMG_QUEUE_CAP, sizeof(ImgPkt));
   }
+  if (!_stageBuf) {
+    _stageBuf = (uint8_t*)malloc(STAGE_BUF_SIZE);
+  }
 
   _fsMounted = LittleFS.begin(true);
   if (!_fsMounted) {
@@ -75,6 +82,11 @@ void BleService::begin(UiState* uiState, PortalSettings* settings) {
 
   BLEDevice::init(BLE_DEVICE_NAME);
   BLEDevice::setMTU(517);
+
+  // Moderate BLE TX power (+3 dBm) prevents current-spike brownouts on LiPo/USB
+  esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_DEFAULT, ESP_PWR_LVL_P3);
+  esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_ADV, ESP_PWR_LVL_P3);
+  esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_CONN_HDL0, ESP_PWR_LVL_P3);
 
   gServer = BLEDevice::createServer();
   gServer->setCallbacks(new KeychainServerCallbacks());
@@ -112,7 +124,7 @@ void BleService::begin(UiState* uiState, PortalSettings* settings) {
   BLEDevice::startAdvertising();
 
   _started = true;
-  Serial.printf("[BLE] Advertising as '%s'\n", BLE_DEVICE_NAME);
+  Serial.printf("[BLE] Advertising as '%s' (freeHeap=%u)\n", BLE_DEVICE_NAME, (unsigned)ESP.getFreeHeap());
 }
 
 void BleService::stop() {
@@ -127,49 +139,53 @@ void BleService::onBleConnect() {
   _connected = true;
   if (_ui) _ui->bleConnected = true;
   _needStatusNotify = true;
-  Serial.println("[BLE] Phone connected");
 }
 
 void BleService::onBleDisconnect() {
   _connected = false;
   if (_ui) _ui->bleConnected = false;
   _uploadingUntilMs = 0;
+  _receivedSize = 0;
+  _stageLen = 0;
   portENTER_CRITICAL(&_imgMux);
   _imgHead = 0;
   _imgTail = 0;
   portEXIT_CRITICAL(&_imgMux);
   BLEDevice::startAdvertising();
-  Serial.println("[BLE] Phone disconnected -> re-advertising");
 }
 
-void BleService::enqueueCommand(const String& cmd) {
+void BleService::enqueueCommand(const char* cmd, size_t len) {
+  if (!cmd || len == 0) return;
+  size_t copyLen = len < (CMD_MAX_LEN - 1) ? len : (CMD_MAX_LEN - 1);
+
   portENTER_CRITICAL(&_cmdMux);
   int next = (_cmdTail + 1) % CMD_QUEUE_CAP;
   if (next != _cmdHead) {
-    _cmdQueue[_cmdTail] = cmd;
+    memcpy(_cmdQueue[_cmdTail], cmd, copyLen);
+    _cmdQueue[_cmdTail][copyLen] = '\0';
     _cmdTail = next;
   }
   portEXIT_CRITICAL(&_cmdMux);
 }
 
 void BleService::update(uint32_t nowMs) {
-  // 1. Drain command queue safely on Core 1
+  // 1. Drain fixed-buffer command queue safely on Core 1
   while (true) {
-    String cmd;
+    char buf[CMD_MAX_LEN];
     portENTER_CRITICAL(&_cmdMux);
     bool empty = (_cmdHead == _cmdTail);
     if (!empty) {
-      cmd = _cmdQueue[_cmdHead];
+      memcpy(buf, _cmdQueue[_cmdHead], CMD_MAX_LEN);
       _cmdHead = (_cmdHead + 1) % CMD_QUEUE_CAP;
     }
     portEXIT_CRITICAL(&_cmdMux);
     if (empty) break;
-    processCommand(cmd);
+    processCommand(String(buf));
   }
 
-  // 2. Drain image packet queue safely on Core 1 (LittleFS I/O happens here, never in BTC_TASK!)
+  // 2. Drain image packet queue safely on Core 1
   int processed = 0;
-  while (processed < 8) {
+  while (processed < 12) {
     ImgPkt pkt;
     portENTER_CRITICAL(&_imgMux);
     bool empty = (_imgHead == _imgTail);
@@ -181,6 +197,14 @@ void BleService::update(uint32_t nowMs) {
     if (empty) break;
     processImagePacket(pkt.data, pkt.len);
     processed++;
+  }
+
+  // Close stale upload file if phone disconnected mid-transfer
+  if (!_connected && _uploadFile) {
+    _uploadFile.close();
+    if (!_uploadPath.isEmpty()) LittleFS.remove(_uploadPath);
+    _uploadPath = "";
+    _stageLen = 0;
   }
 
   if (_needImageRefresh) {
@@ -295,7 +319,7 @@ void BleService::processCommand(const String& raw) {
 }
 
 void BleService::handleImagePacket(const uint8_t* data, size_t len) {
-  if (!_imgQueue || len == 0 || len > 512) return;
+  if (!_imgQueue || len == 0 || len > sizeof(ImgPkt::data)) return;
   _uploadingUntilMs = millis() + 4000;
 
   portENTER_CRITICAL(&_imgMux);
@@ -309,7 +333,7 @@ void BleService::handleImagePacket(const uint8_t* data, size_t len) {
 }
 
 void BleService::processImagePacket(const uint8_t* data, size_t len) {
-  if (!_fsMounted || len == 0) return;
+  if (!_fsMounted || !_stageBuf || len == 0) return;
 
   uint8_t pktType = data[0];
   _uploadingUntilMs = millis() + 4000;
@@ -334,33 +358,53 @@ void BleService::processImagePacket(const uint8_t* data, size_t len) {
     _uploadPath = "/imgs/" + clean;
     _expectedSize = total;
     _receivedSize = 0;
+    _stageLen = 0;
     _uploadFile = LittleFS.open(_uploadPath, "w");
     Serial.printf("[BLE-IMG] Start %s (%u bytes)\n", _uploadPath.c_str(), (unsigned)total);
   } else if (pktType == 0x02) {
-    // DATA packet: [0x02][payload...]
-    if (_uploadFile && len > 1) {
-      size_t w = _uploadFile.write(data + 1, len - 1);
-      _receivedSize += w;
+    // DATA packet -> accumulate in 4 KB staging buffer, flush aligned blocks to LittleFS
+    if (!_uploadFile || len <= 1) return;
+    const uint8_t* payload = data + 1;
+    size_t rem = len - 1;
+    while (rem > 0) {
+      size_t space = STAGE_BUF_SIZE - _stageLen;
+      size_t take = rem < space ? rem : space;
+      memcpy(_stageBuf + _stageLen, payload, take);
+      _stageLen += take;
+      payload += take;
+      rem -= take;
+      _receivedSize += take;
+      if (_stageLen == STAGE_BUF_SIZE) {
+        _uploadFile.write(_stageBuf, _stageLen);
+        _stageLen = 0;
+        yield();
+      }
     }
   } else if (pktType == 0x03) {
-    // END packet: [0x03]
-    if (_uploadFile) _uploadFile.close();
+    // END packet -> flush remaining bytes & verify exact 115,200-byte size
     _uploadingUntilMs = 0;
+    if (_uploadFile) {
+      if (_stageLen > 0) {
+        _uploadFile.write(_stageBuf, _stageLen);
+        _stageLen = 0;
+      }
+      _uploadFile.close();
+    }
 
     File chk = LittleFS.open(_uploadPath, "r");
     size_t finalSz = chk ? chk.size() : 0;
     if (chk) chk.close();
 
-    Serial.printf("[BLE-IMG] End %s: got %u / expected %u\n",
-                  _uploadPath.c_str(), (unsigned)finalSz, (unsigned)_expectedSize);
+    Serial.printf("[BLE-IMG] End %s: file=%u / rx=%u / exp=%u\n",
+                  _uploadPath.c_str(), (unsigned)finalSz, (unsigned)_receivedSize, (unsigned)_expectedSize);
 
-    if (finalSz == (size_t)(SCREEN_W * SCREEN_H * 2)) {
+    if (finalSz == EXPECTED_IMG_BYTES) {
       _needImageRefresh = true;
-    } else {
-      LittleFS.remove(_uploadPath);
-      _uploadPath = "";
-      _needStatusNotify = true;
+      return;
     }
+    if (!_uploadPath.isEmpty()) LittleFS.remove(_uploadPath);
+    _uploadPath = "";
+    _needStatusNotify = true;
   }
 }
 
@@ -384,7 +428,7 @@ String BleService::buildStatusJson() {
         String n = String(f.name());
         int slash = n.lastIndexOf('/');
         if (slash >= 0) n = n.substring(slash + 1);
-        if (n.endsWith(".rgb565") && f.size() == (size_t)(SCREEN_W * SCREEN_H * 2)) {
+        if (n.endsWith(".rgb565") && f.size() == EXPECTED_IMG_BYTES) {
           if (!first) json += ",";
           json += "\"" + n + "\"";
           first = false;
@@ -422,7 +466,7 @@ void BleService::refreshGalleryList() {
         int slash = name.lastIndexOf('/');
         if (slash >= 0) name = name.substring(slash + 1);
         if (name.endsWith(".rgb565")) {
-          if (f.size() == (size_t)(SCREEN_W * SCREEN_H * 2)) {
+          if (f.size() == EXPECTED_IMG_BYTES) {
             files.push_back(name);
           } else {
             corrupt.push_back("/imgs/" + name);
@@ -462,7 +506,7 @@ void BleService::selectGalleryIndex(int16_t index) {
         String name = String(f.name());
         int slash = name.lastIndexOf('/');
         if (slash >= 0) name = name.substring(slash + 1);
-        if (name.endsWith(".rgb565") && f.size() == (size_t)(SCREEN_W * SCREEN_H * 2)) {
+        if (name.endsWith(".rgb565") && f.size() == EXPECTED_IMG_BYTES) {
           files.push_back(name);
         }
       }

@@ -1,0 +1,476 @@
+package com.keychain.app
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+class MainActivity : ComponentActivity() {
+    private lateinit var ble: BleManager
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        ble = BleManager(this)
+        setContent {
+            MaterialTheme(
+                colorScheme = darkColorScheme(
+                    background = Color(0xFF0B0F17),
+                    surface = Color(0xFF131A26),
+                    primary = Color(0xFF22D3EE),
+                    secondary = Color(0xFF34D399),
+                    tertiary = Color(0xFFF472B6)
+                )
+            ) {
+                Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    KeychainScreen(ble)
+                }
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        ble.disconnect()
+        super.onDestroy()
+    }
+}
+
+@Composable
+fun KeychainScreen(ble: BleManager) {
+    val ctx = LocalContext.current
+    val connState by ble.connState.collectAsState()
+    val status by ble.status.collectAsState()
+    val uploadProgress by ble.uploadProgress.collectAsState()
+    val toastMsg by ble.toastMsg.collectAsState()
+
+    var tab by remember { mutableIntStateOf(0) }
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(toastMsg) {
+        toastMsg?.let {
+            snackbarHostState.showSnackbar(it)
+            ble.clearToast()
+        }
+    }
+
+    val perms = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+        } else {
+            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+    }
+
+    val permLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { granted ->
+        if (granted.values.all { it }) ble.scanAndConnect()
+    }
+
+    fun connectWithPerms() {
+        val allOk = perms.all { ContextCompat.checkSelfPermission(ctx, it) == PackageManager.PERMISSION_GRANTED }
+        if (allOk) ble.scanAndConnect() else permLauncher.launch(perms)
+    }
+
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        topBar = {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF131A26))
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column {
+                    Text("Smart Keychain", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Text(
+                        when (connState) {
+                            BleConnState.CONNECTED -> "Connected • BLE Active (Internet Kept)"
+                            BleConnState.SCANNING -> "Scanning for Keychain-Pet..."
+                            BleConnState.CONNECTING -> "Connecting..."
+                            BleConnState.DISCONNECTED -> "Disconnected"
+                        },
+                        fontSize = 12.sp,
+                        color = if (connState == BleConnState.CONNECTED) Color(0xFF34D399) else Color(0xFF8B9BB4)
+                    )
+                }
+                Button(
+                    onClick = {
+                        if (connState == BleConnState.CONNECTED || connState == BleConnState.SCANNING) {
+                            ble.disconnect()
+                        } else {
+                            connectWithPerms()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (connState == BleConnState.CONNECTED) Color(0xFF2D1518) else Color(0xFF22D3EE),
+                        contentColor = if (connState == BleConnState.CONNECTED) Color(0xFFFCA5A5) else Color(0xFF041016)
+                    )
+                ) {
+                    Text(
+                        when (connState) {
+                            BleConnState.CONNECTED -> "Disconnect"
+                            BleConnState.SCANNING -> "Stop"
+                            BleConnState.CONNECTING -> "..."
+                            BleConnState.DISCONNECTED -> "Connect"
+                        },
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        },
+        bottomBar = {
+            NavigationBar(containerColor = Color(0xFF131A26)) {
+                NavigationBarItem(selected = tab == 0, onClick = { tab = 0 }, icon = { Icon(Icons.Default.Face, null) }, label = { Text("Pet") })
+                NavigationBarItem(selected = tab == 1, onClick = { tab = 1 }, icon = { Icon(Icons.Default.Schedule, null) }, label = { Text("Clocks") })
+                NavigationBarItem(selected = tab == 2, onClick = { tab = 2 }, icon = { Icon(Icons.Default.PhotoLibrary, null) }, label = { Text("Images") })
+                NavigationBarItem(selected = tab == 3, onClick = { tab = 3 }, icon = { Icon(Icons.Default.DirectionsWalk, null) }, label = { Text("Steps") })
+            }
+        }
+    ) { pad ->
+        Box(modifier = Modifier.padding(pad).fillMaxSize().padding(14.dp)) {
+            when (tab) {
+                0 -> PetControlTab(ble, status)
+                1 -> ClockGalleryTab(ble, status)
+                2 -> ImageGalleryTab(ble, status, uploadProgress)
+                3 -> StepsTab(ble, status)
+            }
+        }
+    }
+}
+
+@Composable
+fun PetControlTab(ble: BleManager, status: KeychainStatus) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131A26))) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("SCREEN MODE", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF8B9BB4))
+                val modes = listOf("Pet", "Clock", "Steps", "Gallery")
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    modes.forEachIndexed { i, title ->
+                        val active = status.mode == i
+                        Button(
+                            onClick = { ble.sendCommand("MODE:$i") },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(4.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (active) Color(0xFF22D3EE) else Color(0xFF1C2638),
+                                contentColor = if (active) Color(0xFF041016) else Color.White
+                            )
+                        ) { Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+                    }
+                }
+            }
+        }
+
+        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131A26))) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("PET REACTIONS", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF8B9BB4))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val moods = listOf(1 to "Happy", 4 to "Love", 2 to "Dizzy", 3 to "Sleepy")
+                    moods.forEach { (id, label) ->
+                        Button(
+                            onClick = { ble.sendCommand("MOOD:$id") },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(4.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFF31162A),
+                                contentColor = Color(0xFFF472B6)
+                            )
+                        ) { Text(label, fontSize = 12.sp) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ClockGalleryTab(ble: BleManager, status: KeychainStatus) {
+    val styles = listOf(
+        Triple(0, "Cyber Ring", "60-tick bezel + sweeping cyan arc + digital HH:MM"),
+        Triple(1, "Classic Analog", "Minimalist watch hands + 12 hour markers"),
+        Triple(2, "Minimal Bold", "Oversized stacked HH / MM + mint progress ring"),
+        Triple(3, "Retro Neon", "Magenta/violet double ring + neon cyan digits")
+    )
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("CLOCK FACE GALLERY", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF8B9BB4))
+            OutlinedButton(onClick = { ble.syncClock() }) {
+                Icon(Icons.Default.Sync, null, Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Sync Time Now")
+            }
+        }
+
+        styles.forEach { (id, name, desc) ->
+            val selected = status.clockStyle == id && status.mode == 1
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { ble.sendCommand("CLOCK:$id") }
+                    .border(if (selected) 2.dp else 1.dp, if (selected) Color(0xFF22D3EE) else Color(0xFF233046), RoundedCornerShape(14.dp)),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF131A26))
+            ) {
+                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    // Mini circular watch preview
+                    Canvas(Modifier.size(56.dp)) {
+                        val c = when (id) {
+                            1 -> Color.White
+                            2 -> Color(0xFF34D399)
+                            3 -> Color(0xFFF472B6)
+                            else -> Color(0xFF22D3EE)
+                        }
+                        drawCircle(Color.Black)
+                        drawCircle(c, style = Stroke(width = 6f))
+                        if (id == 1) {
+                            drawLine(Color.White, center, Offset(center.x, center.y - 18f), strokeWidth = 4f)
+                            drawLine(Color(0xFF22D3EE), center, Offset(center.x + 20f, center.y), strokeWidth = 3f)
+                        }
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(name, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color.White)
+                        Text(desc, fontSize = 12.sp, color = Color(0xFF8B9BB4))
+                    }
+                    if (selected) {
+                        Text("ACTIVE", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF22D3EE))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ImageGalleryTab(ble: BleManager, status: KeychainStatus, uploadProgress: Float?) {
+    val ctx = LocalContext.current
+    var pickedBmp by remember { mutableStateOf<Bitmap?>(null) }
+    var imgName by remember { mutableStateOf("pic") }
+    var zoom by remember { mutableFloatStateOf(1f) }
+    var panX by remember { mutableFloatStateOf(0f) }
+    var panY by remember { mutableFloatStateOf(0f) }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
+        uri ?: return@rememberLauncherForActivityResult
+        ctx.contentResolver.openInputStream(uri)?.use { stream ->
+            val raw = BitmapFactory.decodeStream(stream)
+            if (raw != null) {
+                pickedBmp = raw
+                val minDim = minOf(raw.width, raw.height).toFloat()
+                zoom = 240f / minDim
+                panX = 0f
+                panY = 0f
+            }
+        }
+    }
+
+    val croppedPreview = remember(pickedBmp, zoom, panX, panY) {
+        pickedBmp?.let { src -> render240Bitmap(src, zoom, panX, panY) }
+    }
+
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131A26))) {
+                Column(Modifier.padding(14.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("UPLOAD ROUND IMAGE", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF8B9BB4))
+                        Button(onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
+                            Text("Pick Photo")
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(210.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black)
+                            .border(3.dp, Color(0xFF22D3EE), CircleShape)
+                            .pointerInput(Unit) {
+                                detectDragGestures { change, drag ->
+                                    change.consume()
+                                    panX += drag.x
+                                    panY += drag.y
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (croppedPreview != null) {
+                            Image(croppedPreview.asImageBitmap(), contentDescription = null, modifier = Modifier.fillMaxSize())
+                        } else {
+                            Text("Tap 'Pick Photo' & drag to position", fontSize = 12.sp, color = Color(0xFF8B9BB4))
+                        }
+                    }
+
+                    if (pickedBmp != null) {
+                        val minScale = 240f / minOf(pickedBmp!!.width, pickedBmp!!.height)
+                        Text("Zoom", fontSize = 12.sp, color = Color(0xFF8B9BB4))
+                        Slider(value = zoom, onValueChange = { zoom = it }, valueRange = (minScale * 0.4f)..(minScale * 3.0f))
+
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(
+                                value = imgName,
+                                onValueChange = { imgName = it.take(16) },
+                                label = { Text("Name") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Button(
+                                enabled = uploadProgress == null && croppedPreview != null,
+                                onClick = {
+                                    croppedPreview?.let { bmp ->
+                                        ble.uploadRgb565Image(imgName, bitmapToRgb565(bmp))
+                                    }
+                                }
+                            ) { Text(if (uploadProgress != null) "${(uploadProgress * 100).toInt()}%" else "Send BLE") }
+                        }
+                    }
+
+                    if (uploadProgress != null) {
+                        LinearProgressIndicator(progress = { uploadProgress }, modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            }
+        }
+
+        item {
+            Text(
+                "KEYCHAIN GALLERY (${status.fsUsedKb}/${status.fsTotalKb} KB)",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFF8B9BB4)
+            )
+        }
+
+        if (status.images.isEmpty()) {
+            item { Text("No images saved on keychain yet.", color = Color(0xFF8B9BB4), fontSize = 13.sp) }
+        } else {
+            itemsIndexed(status.images) { idx, name ->
+                val active = status.mode == 3 && status.galleryIdx == idx
+                Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131A26))) {
+                    Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(name, color = Color.White, fontWeight = if (active) FontWeight.Bold else FontWeight.Normal, modifier = Modifier.weight(1f))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Button(
+                                onClick = { ble.sendCommand("SHOW:$idx") },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (active) Color(0xFF22D3EE) else Color(0xFF1C2638),
+                                    contentColor = if (active) Color(0xFF041016) else Color.White
+                                )
+                            ) { Text("Show") }
+                            Button(
+                                onClick = { ble.sendCommand("DEL:$name") },
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2D1518), contentColor = Color(0xFFFCA5A5))
+                            ) { Text("Del") }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun StepsTab(ble: BleManager, status: KeychainStatus) {
+    var goalTxt by remember(status.goal) { mutableStateOf(status.goal.toString()) }
+    val km = String.format("%.2f", status.steps * 0.00072)
+    val kcal = (status.steps * 0.04).toInt()
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131A26))) {
+            Column(Modifier.fillMaxWidth().padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("${status.steps}", fontSize = 44.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF34D399))
+                Text("STEPS TODAY • GOAL ${status.goal}", fontSize = 12.sp, color = Color(0xFF8B9BB4))
+                Spacer(Modifier.height(8.dp))
+                Text("$km km  •  $kcal kcal", fontSize = 15.sp, color = Color(0xFF22D3EE))
+            }
+        }
+
+        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131A26))) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = goalTxt,
+                    onValueChange = { goalTxt = it.filter { ch -> ch.isDigit() } },
+                    label = { Text("Daily Step Goal") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { ble.sendCommand("GOAL:$goalTxt") }, modifier = Modifier.weight(1f)) { Text("Save Goal") }
+                    Button(
+                        onClick = { ble.sendCommand("RESET_STEPS") },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2D1518), contentColor = Color(0xFFFCA5A5))
+                    ) { Text("Reset") }
+                }
+            }
+        }
+    }
+}
+
+private fun render240Bitmap(src: Bitmap, zoom: Float, panX: Float, panY: Float): Bitmap {
+    val out = Bitmap.createBitmap(240, 240, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(out)
+    canvas.drawColor(android.graphics.Color.BLACK)
+    val w = src.width * zoom
+    val h = src.height * zoom
+    val left = (240f - w) / 2f + panX
+    val top = (240f - h) / 2f + panY
+    val dst = android.graphics.RectF(left, top, left + w, top + h)
+    canvas.drawBitmap(src, null, dst, Paint(Paint.FILTER_BITMAP_FLAG))
+    return out
+}
+
+private fun bitmapToRgb565(bmp: Bitmap): ByteArray {
+    val pixels = IntArray(240 * 240)
+    bmp.getPixels(pixels, 0, 240, 0, 0, 240, 240)
+    val buf = ByteBuffer.allocate(240 * 240 * 2).order(ByteOrder.LITTLE_ENDIAN)
+    for (px in pixels) {
+        val r = (px shr 16) and 0xFF
+        val g = (px shr 8) and 0xFF
+        val b = px and 0xFF
+        val rgb565 = ((r and 0xF8) shl 8) or ((g and 0xFC) shl 3) or (b shr 3)
+        buf.putShort(rgb565.toShort())
+    }
+    return buf.array()
+}

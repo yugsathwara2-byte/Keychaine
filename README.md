@@ -1,0 +1,70 @@
+# Smart Keychain (14-Pin XIAO ESP32-S3 + GC9A01 + MPU-6050)
+
+A pocket/keychain interactive gadget over **Bluetooth Low Energy (BLE)** so your Android phone stays connected to its normal Wi-Fi / 4G / 5G internet while controlling the keychain!
+
+### Features
+1. **Mochi-style Animated Pet** — Tilt-tracking eyes, natural blinking, dizzy/happy/love/sleepy reactions.
+2. **Clock Face Gallery (4 Faces)** — Switch between **Cyber Ring**, **Classic Analog**, **Minimal Bold**, and **Retro Neon** from your Android app or by shaking/long-pressing in Clock mode.
+3. **Fitness Step Counter** — Real-time MPU-6050 pedometer with circular daily goal ring, distance (km), calories, and milestone celebrations.
+4. **Custom Round Image Gallery** — Upload multiple 240×240 images over BLE directly from the Android app (crop/zoom/pan), switch between them, or delete them.
+5. **Deep Sleep + Motion Wake** — Enters deep sleep after 35s of stillness when disconnected; wakes instantly when picked up via MPU-6050 hardware `INT` (`D3` / `GPIO4`).
+
+---
+
+## 1. Wiring Diagram
+
+See [wiring_diagram.png](wiring_diagram.png) and [perfboard_layout.png](perfboard_layout.png).
+
+### GC9A01 7-Pin 1.28" Round TFT Display -> 14-Pin XIAO ESP32-S3 (`D0–D10`)
+| GC9A01 Pin | Board Pin Label | ESP32-S3 GPIO | Notes |
+|---|---|---|---|
+| `GND` | `GND` | Ground | Common Ground |
+| `VCC` | `3V3` | 3.3V | Power (also powers backlight on 7-pin display) |
+| `SCL` (SCK) | `D8` | `GPIO 7` | SPI Clock |
+| `SDA` (MOSI) | `D10` | `GPIO 9` | SPI Data |
+| `RES` (RST) | `D1` | `GPIO 2` | Display Reset |
+| `DC` | `D2` | `GPIO 3` | Data / Command |
+| `CS` | `D9` | `GPIO 8` | Chip Select |
+
+### MPU-6050 (GY-521) -> 14-Pin XIAO ESP32-S3 (`D0–D10`)
+| MPU-6050 Pin | Board Pin Label | ESP32-S3 GPIO | Notes |
+|---|---|---|---|
+| `VCC` | `3V3` | 3.3V | Power (3.3V) |
+| `GND` | `GND` | Ground | Common Ground |
+| `SDA` | `D4` | `GPIO 5` | I2C Data |
+| `SCL` | `D5` | `GPIO 6` | I2C Clock |
+| `INT` | `D3` | `GPIO 4` | RTC GPIO4 — wakes ESP32-S3 from deep sleep |
+
+### LiPo Battery (3.7V Single-Cell) + Slide Switch
+- Solder LiPo **`–` (Black)** to **`BAT-`** on the underside of the board.
+- Solder LiPo **`+` (Red)** to the **middle pin (COM)** of your 3-pin slide switch, and one outer switch pin to **`BAT+`** on the underside of the board.
+
+---
+
+## 2. Firmware Upload (Arduino IDE)
+
+1. Install **`Adafruit GC9A01A`**, **`Adafruit GFX Library`**, and **`Adafruit BusIO`** in Library Manager *(all BLE & LittleFS libraries are built into the ESP32 core)*.
+2. Open [SmartKeychain.ino](SmartKeychain/SmartKeychain.ino).
+3. Select **Board: `XIAO_ESP32S3`**, **USB CDC On Boot: `Enabled`**, **Partition Scheme: `Default 8M with spiffs`** (or `4M with spiffs`).
+4. Click **Upload**.
+
+---
+
+## 3. Android App Options
+
+### Option A: Native Android Kotlin App (`AndroidApp/`)
+- Open `AndroidApp/` in **Android Studio**, connect your Android phone via USB debugging, and click **Run** to install the native APK (`Smart Keychain`).
+- Or push this repo to GitHub—the included [.github/workflows/build-apk.yml](.github/workflows/build-apk.yml) workflow automatically builds `app-debug.apk`.
+
+### Option B: Instant Web Bluetooth Android App (`WebBleApp/`)
+- Host `WebBleApp/` on any HTTPS URL (e.g. GitHub Pages or Netlify) and open it in **Android Chrome** -> tap **Connect BLE** -> optionally tap **Add to Home Screen** to install as an app.
+
+---
+
+## 4. Physical & Motion Controls
+- **Double-tap (knock twice on case)** *(or short-press `BOOT`)*: Cycle **Pet → Clock → Steps → Gallery**.
+- **Shake**:
+  - In **Pet** mode: Dizzy reaction.
+  - In **Clock** mode: Cycle through the **4 Clock Gallery faces**.
+  - In **Gallery** mode: Next uploaded image.
+- **Long-press `BOOT` (~1.1s)**: Cycle Clock Style (in Clock mode) or show Bluetooth status.

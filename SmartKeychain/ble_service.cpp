@@ -1,0 +1,486 @@
+#include "ble_service.h"
+#include <BLEDevice.h>
+#include <BLEServer.h>
+#include <BLEUtils.h>
+#include <BLE2902.h>
+#include <sys/time.h>
+#include <time.h>
+#include <vector>
+
+static BLEServer*         gServer     = nullptr;
+static BLECharacteristic* gCharCmd    = nullptr;
+static BLECharacteristic* gCharStatus = nullptr;
+static BLECharacteristic* gCharImg    = nullptr;
+static BleService*        gOwner      = nullptr;
+
+class KeychainServerCallbacks : public BLEServerCallbacks {
+  void onConnect(BLEServer* pServer) override {
+    (void)pServer;
+    if (gOwner) gOwner->onBleConnect();
+  }
+  void onDisconnect(BLEServer* pServer) override {
+    (void)pServer;
+    if (gOwner) gOwner->onBleDisconnect();
+  }
+};
+
+class CmdCallbacks : public BLECharacteristicCallbacks {
+  void onWrite(BLECharacteristic* pChar) override {
+    if (!gOwner) return;
+#if defined(ESP_ARDUINO_VERSION) && (ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(3, 0, 0))
+    String rx = pChar->getValue();
+    if (rx.length() > 0) gOwner->enqueueCommand(rx);
+#else
+    std::string rx = pChar->getValue();
+    if (!rx.empty()) gOwner->enqueueCommand(String(rx.c_str()));
+#endif
+  }
+};
+
+class ImgCallbacks : public BLECharacteristicCallbacks {
+  void onWrite(BLECharacteristic* pChar) override {
+    if (!gOwner) return;
+#if defined(ESP_ARDUINO_VERSION) && (ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(3, 0, 0))
+    const uint8_t* data = pChar->getData();
+    size_t len = pChar->getLength();
+#else
+    std::string rx = pChar->getValue();
+    const uint8_t* data = (const uint8_t*)rx.data();
+    size_t len = rx.length();
+#endif
+    if (data && len > 0) {
+      gOwner->handleImagePacket(data, len);
+    }
+  }
+};
+
+void BleService::begin(UiState* uiState, PortalSettings* settings) {
+  _ui = uiState;
+  _settings = settings;
+  gOwner = this;
+
+  if (!_imgQueue) {
+    _imgQueue = (ImgPkt*)calloc(IMG_QUEUE_CAP, sizeof(ImgPkt));
+  }
+
+  _fsMounted = LittleFS.begin(true);
+  if (!_fsMounted) {
+    LittleFS.format();
+    _fsMounted = LittleFS.begin(true);
+  }
+  if (_fsMounted) {
+    if (!LittleFS.exists("/imgs")) LittleFS.mkdir("/imgs");
+    refreshGalleryList();
+  }
+
+  BLEDevice::init(BLE_DEVICE_NAME);
+  BLEDevice::setMTU(517);
+
+  gServer = BLEDevice::createServer();
+  gServer->setCallbacks(new KeychainServerCallbacks());
+
+  BLEService* svc = gServer->createService(BLE_SERVICE_UUID);
+
+  gCharCmd = svc->createCharacteristic(
+    BLE_CHAR_CMD_UUID,
+    BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_WRITE_NR
+  );
+  gCharCmd->setCallbacks(new CmdCallbacks());
+
+  gCharStatus = svc->createCharacteristic(
+    BLE_CHAR_STATUS_UUID,
+    BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_NOTIFY
+  );
+  gCharStatus->addDescriptor(new BLE2902());
+
+  gCharImg = svc->createCharacteristic(
+    BLE_CHAR_IMG_UUID,
+    BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_WRITE_NR
+  );
+  gCharImg->setCallbacks(new ImgCallbacks());
+
+  String initialJson = buildStatusJson();
+  gCharStatus->setValue(initialJson.c_str());
+
+  svc->start();
+
+  BLEAdvertising* adv = BLEDevice::getAdvertising();
+  adv->addServiceUUID(BLE_SERVICE_UUID);
+  adv->setScanResponse(true);
+  adv->setMinPreferred(0x06);
+  adv->setMaxPreferred(0x12);
+  BLEDevice::startAdvertising();
+
+  _started = true;
+  Serial.printf("[BLE] Advertising as '%s'\n", BLE_DEVICE_NAME);
+}
+
+void BleService::stop() {
+  if (!_started) return;
+  BLEDevice::deinit(false);
+  _started = false;
+  _connected = false;
+  if (_ui) _ui->bleConnected = false;
+}
+
+void BleService::onBleConnect() {
+  _connected = true;
+  if (_ui) _ui->bleConnected = true;
+  _needStatusNotify = true;
+  Serial.println("[BLE] Phone connected");
+}
+
+void BleService::onBleDisconnect() {
+  _connected = false;
+  if (_ui) _ui->bleConnected = false;
+  _uploadingUntilMs = 0;
+  portENTER_CRITICAL(&_imgMux);
+  _imgHead = 0;
+  _imgTail = 0;
+  portEXIT_CRITICAL(&_imgMux);
+  BLEDevice::startAdvertising();
+  Serial.println("[BLE] Phone disconnected -> re-advertising");
+}
+
+void BleService::enqueueCommand(const String& cmd) {
+  portENTER_CRITICAL(&_cmdMux);
+  int next = (_cmdTail + 1) % CMD_QUEUE_CAP;
+  if (next != _cmdHead) {
+    _cmdQueue[_cmdTail] = cmd;
+    _cmdTail = next;
+  }
+  portEXIT_CRITICAL(&_cmdMux);
+}
+
+void BleService::update(uint32_t nowMs) {
+  // 1. Drain command queue safely on Core 1
+  while (true) {
+    String cmd;
+    portENTER_CRITICAL(&_cmdMux);
+    bool empty = (_cmdHead == _cmdTail);
+    if (!empty) {
+      cmd = _cmdQueue[_cmdHead];
+      _cmdHead = (_cmdHead + 1) % CMD_QUEUE_CAP;
+    }
+    portEXIT_CRITICAL(&_cmdMux);
+    if (empty) break;
+    processCommand(cmd);
+  }
+
+  // 2. Drain image packet queue safely on Core 1 (LittleFS I/O happens here, never in BTC_TASK!)
+  int processed = 0;
+  while (processed < 8) {
+    ImgPkt pkt;
+    portENTER_CRITICAL(&_imgMux);
+    bool empty = (_imgHead == _imgTail);
+    if (!empty) {
+      pkt = _imgQueue[_imgHead];
+      _imgHead = (_imgHead + 1) % IMG_QUEUE_CAP;
+    }
+    portEXIT_CRITICAL(&_imgMux);
+    if (empty) break;
+    processImagePacket(pkt.data, pkt.len);
+    processed++;
+  }
+
+  if (_needImageRefresh) {
+    _needImageRefresh = false;
+    refreshGalleryList();
+    if (!_uploadPath.isEmpty()) {
+      File dir = LittleFS.open("/imgs");
+      int16_t idx = 0;
+      if (dir && dir.isDirectory()) {
+        File entry = dir.openNextFile();
+        while (entry) {
+          if (!entry.isDirectory()) {
+            String n = String(entry.name());
+            int slash = n.lastIndexOf('/');
+            if (slash >= 0) n = n.substring(slash + 1);
+            if (("/imgs/" + n) == _uploadPath) {
+              entry.close();
+              break;
+            }
+            if (n.endsWith(".rgb565")) idx++;
+          }
+          entry = dir.openNextFile();
+        }
+        dir.close();
+      }
+      selectGalleryIndex(idx);
+      _uploadPath = "";
+    }
+    _ui->mode = MODE_GALLERY;
+    _ui->imageOverlayUntilMs = nowMs + 2500;
+    if (onImageChanged) onImageChanged();
+    _needStatusNotify = true;
+  }
+
+  if (_connected && (_needStatusNotify || (nowMs - _lastNotifyMs > 3000))) {
+    if (!isUploading()) {
+      _needStatusNotify = false;
+      _lastNotifyMs = nowMs;
+      notifyStatus();
+    }
+  }
+}
+
+void BleService::notifyStatus() {
+  if (!gCharStatus) return;
+  String json = buildStatusJson();
+  gCharStatus->setValue(json.c_str());
+  if (_connected) {
+    gCharStatus->notify();
+  }
+}
+
+void BleService::processCommand(const String& raw) {
+  String cmd = raw;
+  cmd.trim();
+  Serial.printf("[BLE] CMD: %s\n", cmd.c_str());
+
+  if (cmd.startsWith("TIME:")) {
+    time_t ep = (time_t)strtoull(cmd.substring(5).c_str(), nullptr, 10);
+    if (ep > 1700000000) {
+      setenv("TZ", TIMEZONE_POSIX, 1);
+      tzset();
+      struct timeval tv = { .tv_sec = ep, .tv_usec = 0 };
+      settimeofday(&tv, nullptr);
+      _ui->timeSynced = true;
+    }
+  } else if (cmd.startsWith("MODE:")) {
+    int m = cmd.substring(5).toInt();
+    if (m >= 0 && m < MODE_COUNT) {
+      _ui->mode = (KeychainMode)m;
+      if (_ui->mode == MODE_GALLERY) {
+        _ui->imageDirty = true;
+        _ui->imageOverlayUntilMs = millis() + 2000;
+      }
+      if (onSettingsChanged) onSettingsChanged();
+    }
+  } else if (cmd.startsWith("CLOCK:")) {
+    int c = cmd.substring(6).toInt();
+    _settings->clockStyle = (uint8_t)(constrain(c, 0, 3));
+    _ui->clockStyle = _settings->clockStyle;
+    _ui->mode = MODE_CLOCK;
+    if (onSettingsChanged) onSettingsChanged();
+  } else if (cmd.startsWith("MOOD:")) {
+    int v = cmd.substring(5).toInt();
+    _ui->mode = MODE_PET;
+    _ui->mood = (PetMood)constrain(v, 0, 4);
+    _ui->moodUntilMs = millis() + 3500;
+  } else if (cmd.startsWith("GOAL:")) {
+    uint32_t g = (uint32_t)cmd.substring(5).toInt();
+    if (g >= 100 && g <= 100000) {
+      _settings->stepGoal = g;
+      _ui->stepGoal = g;
+      if (onSettingsChanged) onSettingsChanged();
+    }
+  } else if (cmd == "RESET_STEPS") {
+    if (onResetSteps) onResetSteps();
+  } else if (cmd.startsWith("SHOW:")) {
+    int idx = cmd.substring(5).toInt();
+    selectGalleryIndex((int16_t)idx);
+    _ui->mode = MODE_GALLERY;
+    _ui->imageOverlayUntilMs = millis() + 2000;
+    if (onImageChanged) onImageChanged();
+  } else if (cmd.startsWith("DEL:")) {
+    String clean = sanitizeFilename(cmd.substring(4));
+    String path = "/imgs/" + clean;
+    if (LittleFS.exists(path)) LittleFS.remove(path);
+    refreshGalleryList();
+    if (onImageChanged) onImageChanged();
+  }
+
+  _needStatusNotify = true;
+}
+
+void BleService::handleImagePacket(const uint8_t* data, size_t len) {
+  if (!_imgQueue || len == 0 || len > 512) return;
+  _uploadingUntilMs = millis() + 4000;
+
+  portENTER_CRITICAL(&_imgMux);
+  int next = (_imgTail + 1) % IMG_QUEUE_CAP;
+  if (next != _imgHead) {
+    _imgQueue[_imgTail].len = (uint16_t)len;
+    memcpy(_imgQueue[_imgTail].data, data, len);
+    _imgTail = next;
+  }
+  portEXIT_CRITICAL(&_imgMux);
+}
+
+void BleService::processImagePacket(const uint8_t* data, size_t len) {
+  if (!_fsMounted || len == 0) return;
+
+  uint8_t pktType = data[0];
+  _uploadingUntilMs = millis() + 4000;
+
+  if (pktType == 0x01) {
+    // START packet: [0x01][uint32_le totalBytes][ascii filename]
+    if (len < 6) return;
+    if (_uploadFile) _uploadFile.close();
+
+    uint32_t total = (uint32_t)data[1]
+                   | ((uint32_t)data[2] << 8)
+                   | ((uint32_t)data[3] << 16)
+                   | ((uint32_t)data[4] << 24);
+    String rawName;
+    for (size_t i = 5; i < len; i++) {
+      if (data[i] == 0) break;
+      rawName += (char)data[i];
+    }
+    String clean = sanitizeFilename(rawName);
+    if (!clean.endsWith(".rgb565")) clean += ".rgb565";
+
+    _uploadPath = "/imgs/" + clean;
+    _expectedSize = total;
+    _receivedSize = 0;
+    _uploadFile = LittleFS.open(_uploadPath, "w");
+    Serial.printf("[BLE-IMG] Start %s (%u bytes)\n", _uploadPath.c_str(), (unsigned)total);
+  } else if (pktType == 0x02) {
+    // DATA packet: [0x02][payload...]
+    if (_uploadFile && len > 1) {
+      size_t w = _uploadFile.write(data + 1, len - 1);
+      _receivedSize += w;
+    }
+  } else if (pktType == 0x03) {
+    // END packet: [0x03]
+    if (_uploadFile) _uploadFile.close();
+    _uploadingUntilMs = 0;
+
+    File chk = LittleFS.open(_uploadPath, "r");
+    size_t finalSz = chk ? chk.size() : 0;
+    if (chk) chk.close();
+
+    Serial.printf("[BLE-IMG] End %s: got %u / expected %u\n",
+                  _uploadPath.c_str(), (unsigned)finalSz, (unsigned)_expectedSize);
+
+    if (finalSz == (size_t)(SCREEN_W * SCREEN_H * 2)) {
+      _needImageRefresh = true;
+    } else {
+      LittleFS.remove(_uploadPath);
+      _uploadPath = "";
+      _needStatusNotify = true;
+    }
+  }
+}
+
+String BleService::buildStatusJson() {
+  String json = "{";
+  json += "\"mode\":" + String((int)_ui->mode) + ",";
+  json += "\"clock\":" + String((int)_ui->clockStyle) + ",";
+  json += "\"steps\":" + String(_ui->steps) + ",";
+  json += "\"goal\":" + String(_settings->stepGoal) + ",";
+  json += "\"gIdx\":" + String(_ui->galleryIndex) + ",";
+  json += "\"fsUsed\":" + String(LittleFS.usedBytes() / 1024) + ",";
+  json += "\"fsTot\":" + String(LittleFS.totalBytes() / 1024) + ",";
+  json += "\"imgs\":[";
+
+  File dir = LittleFS.open("/imgs");
+  bool first = true;
+  if (dir && dir.isDirectory()) {
+    File f = dir.openNextFile();
+    while (f) {
+      if (!f.isDirectory()) {
+        String n = String(f.name());
+        int slash = n.lastIndexOf('/');
+        if (slash >= 0) n = n.substring(slash + 1);
+        if (n.endsWith(".rgb565") && f.size() == (size_t)(SCREEN_W * SCREEN_H * 2)) {
+          if (!first) json += ",";
+          json += "\"" + n + "\"";
+          first = false;
+        }
+      }
+      f = dir.openNextFile();
+    }
+    dir.close();
+  }
+  json += "]}";
+  return json;
+}
+
+String BleService::sanitizeFilename(const String& raw) {
+  String out;
+  for (size_t i = 0; i < raw.length() && out.length() < 24; i++) {
+    char c = raw[i];
+    if (isalnum((unsigned char)c) || c == '_' || c == '-' || c == '.') {
+      out += c;
+    }
+  }
+  if (out.isEmpty() || out == "." || out == "..") out = "img.rgb565";
+  return out;
+}
+
+void BleService::refreshGalleryList() {
+  std::vector<String> files;
+  std::vector<String> corrupt;
+  File dir = LittleFS.open("/imgs");
+  if (dir && dir.isDirectory()) {
+    File f = dir.openNextFile();
+    while (f) {
+      if (!f.isDirectory()) {
+        String name = String(f.name());
+        int slash = name.lastIndexOf('/');
+        if (slash >= 0) name = name.substring(slash + 1);
+        if (name.endsWith(".rgb565")) {
+          if (f.size() == (size_t)(SCREEN_W * SCREEN_H * 2)) {
+            files.push_back(name);
+          } else {
+            corrupt.push_back("/imgs/" + name);
+          }
+        }
+      }
+      f = dir.openNextFile();
+    }
+    dir.close();
+  }
+  for (const String& bad : corrupt) {
+    LittleFS.remove(bad);
+  }
+
+  _ui->galleryCount = (int16_t)files.size();
+  if (_ui->galleryCount == 0) {
+    _ui->galleryIndex = 0;
+    _ui->currentImagePath = "";
+    _ui->currentImageName = "";
+  } else {
+    if (_ui->galleryIndex >= _ui->galleryCount || _ui->galleryIndex < 0) {
+      _ui->galleryIndex = 0;
+    }
+    _ui->currentImageName = files[_ui->galleryIndex];
+    _ui->currentImagePath = "/imgs/" + _ui->currentImageName;
+  }
+  _ui->imageDirty = true;
+}
+
+void BleService::selectGalleryIndex(int16_t index) {
+  std::vector<String> files;
+  File dir = LittleFS.open("/imgs");
+  if (dir && dir.isDirectory()) {
+    File f = dir.openNextFile();
+    while (f) {
+      if (!f.isDirectory()) {
+        String name = String(f.name());
+        int slash = name.lastIndexOf('/');
+        if (slash >= 0) name = name.substring(slash + 1);
+        if (name.endsWith(".rgb565") && f.size() == (size_t)(SCREEN_W * SCREEN_H * 2)) {
+          files.push_back(name);
+        }
+      }
+      f = dir.openNextFile();
+    }
+    dir.close();
+  }
+
+  _ui->galleryCount = (int16_t)files.size();
+  if (_ui->galleryCount == 0) {
+    _ui->galleryIndex = 0;
+    _ui->currentImagePath = "";
+    _ui->currentImageName = "";
+    return;
+  }
+
+  _ui->galleryIndex = ((index % _ui->galleryCount) + _ui->galleryCount) % _ui->galleryCount;
+  _ui->currentImageName = files[_ui->galleryIndex];
+  _ui->currentImagePath = "/imgs/" + _ui->currentImageName;
+  _ui->imageDirty = true;
+}

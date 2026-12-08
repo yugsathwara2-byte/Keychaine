@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#0b0f17">
+<link rel="manifest" href="manifest.json">
+<title>Smart Keychain BLE</title>
+<style>
+  :root{--bg:#0b0f17;--card:#131a26;--border:#233046;--txt:#e8eef8;--mut:#8b9bb4;--acc:#22d3ee;--pink:#f472b6;--mint:#34d399}
+  *{box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+  body{margin:0;padding:14px 14px 76px;background:var(--bg);color:var(--txt);max-width:520px;margin-inline:auto}
+  .top{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
+  .top h1{font-size:1.25rem;margin:0}
+  .sub{font-size:.78rem;color:var(--mut)}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:14px;margin-bottom:12px}
+  .card h2{font-size:.82rem;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);margin:0 0 10px}
+  .grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  button{background:#1c2638;color:var(--txt);border:1px solid var(--border);border-radius:10px;padding:10px 8px;font-size:.84rem;font-weight:600;cursor:pointer}
+  button.active{background:var(--acc);color:#041016;border-color:var(--acc)}
+  button.pink{background:#31162a;color:var(--pink);border-color:#5b2349}
+  button.mint{background:#112e24;color:var(--mint);border-color:#1e5642}
+  button.danger{background:#2d1518;color:#fca5a5;border-color:#5c2228}
+  input[type=text],input[type=number]{width:100%;padding:9px;border-radius:9px;border:1px solid var(--border);background:#0d131d;color:var(--txt)}
+  input[type=range]{width:100%;accent-color:var(--acc)}
+  canvas{width:210px;height:210px;border-radius:50%;border:3px solid var(--acc);background:#000;display:block;margin:10px auto}
+  .clock-card{display:flex;align-items:center;gap:12px;padding:12px;border:1px solid var(--border);border-radius:12px;margin-bottom:8px;cursor:pointer}
+  .clock-card.sel{border:2px solid var(--acc);background:#122233}
+  .clock-dot{width:44px;height:44px;border-radius:50%;background:#000;border:4px solid var(--acc);flex-shrink:0}
+  .img-row{display:flex;align-items:center;justify-content:space-between;padding:8px 10px;background:#0e1420;border:1px solid var(--border);border-radius:10px;margin-top:6px}
+  .tabs{position:fixed;bottom:0;left:0;right:0;background:var(--card);border-top:1px solid var(--border);display:grid;grid-template-columns:repeat(4,1fr);max-width:520px;margin-inline:auto}
+  .tabs button{border:none;border-radius:0;background:transparent;padding:14px 4px;color:var(--mut)}
+  .tabs button.active{color:var(--acc);background:#0f1826}
+  .hidden{display:none}
+  .prog{height:6px;background:#1d283a;border-radius:99px;overflow:hidden;margin-top:8px}
+  .prog > div{height:100%;background:var(--acc);width:0%;transition:.1s}
+  .toast{position:fixed;bottom:68px;left:50%;transform:translateX(-50%);background:#0f2933;color:var(--acc);border:1px solid var(--acc);padding:8px 16px;border-radius:999px;font-size:.82rem;opacity:0;pointer-events:none;transition:.2s}
+  .toast.show{opacity:1}
+</style>
+</head>
+<body>
+  <div class="top">
+    <div>
+      <h1>Smart Keychain</h1>
+      <div class="sub" id="connSub">Disconnected (Bluetooth LE)</div>
+    </div>
+    <button class="active" id="connBtn" onclick="toggleBle()">Connect BLE</button>
+  </div>
+
+  <!-- TAB 0: PET & MODES -->
+  <div id="tab0">
+    <div class="card">
+      <h2>Screen Mode</h2>
+      <div class="grid4" id="modeBtns">
+        <button data-m="0" onclick="sendCmd('MODE:0')">Pet</button>
+        <button data-m="1" onclick="sendCmd('MODE:1')">Clock</button>
+        <button data-m="2" onclick="sendCmd('MODE:2')">Steps</button>
+        <button data-m="3" onclick="sendCmd('MODE:3')">Gallery</button>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Pet Reactions</h2>
+      <div class="grid4">
+        <button class="pink" onclick="sendCmd('MOOD:1')">Happy</button>
+        <button class="pink" onclick="sendCmd('MOOD:4')">Love</button>
+        <button class="pink" onclick="sendCmd('MOOD:2')">Dizzy</button>
+        <button class="pink" onclick="sendCmd('MOOD:3')">Sleepy</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 1: CLOCK GALLERY -->
+  <div id="tab1" class="hidden">
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+        <h2 style="margin:0">Clock Face Gallery</h2>
+        <button class="mint" onclick="syncTime()">Sync Time</button>
+      </div>
+      <div class="clock-card" data-c="0" onclick="sendCmd('CLOCK:0')">
+        <div class="clock-dot" style="border-color:#22d3ee"></div>
+        <div><b>Cyber Ring</b><div class="sub">60-tick dial + sweeping cyan seconds</div></div>
+      </div>
+      <div class="clock-card" data-c="1" onclick="sendCmd('CLOCK:1')">
+        <div class="clock-dot" style="border-color:#ffffff"></div>
+        <div><b>Classic Analog</b><div class="sub">Hour, minute &amp; second watch hands</div></div>
+      </div>
+      <div class="clock-card" data-c="2" onclick="sendCmd('CLOCK:2')">
+        <div class="clock-dot" style="border-color:#34d399"></div>
+        <div><b>Minimal Bold</b><div class="sub">Oversized stacked HH / MM</div></div>
+      </div>
+      <div class="clock-card" data-c="3" onclick="sendCmd('CLOCK:3')">
+        <div class="clock-dot" style="border-color:#f472b6"></div>
+        <div><b>Retro Neon</b><div class="sub">Magenta &amp; cyan neon ring</div></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 2: IMAGE GALLERY -->
+  <div id="tab2" class="hidden">
+    <div class="card">
+      <h2>Upload Round Image (BLE)</h2>
+      <input type="file" id="fileInput" accept="image/*" style="width:100%;color:var(--mut)">
+      <canvas id="cropCvs" width="240" height="240"></canvas>
+      <label class="sub">Zoom</label>
+      <input type="range" id="zoomR" min="0.4" max="3" step="0.02" value="1" oninput="drawPreview()">
+      <div class="grid2">
+        <div><label class="sub">Pan X</label><input type="range" id="panX" min="-150" max="150" value="0" oninput="drawPreview()"></div>
+        <div><label class="sub">Pan Y</label><input type="range" id="panY" min="-150" max="150" value="0" oninput="drawPreview()"></div>
+      </div>
+      <div class="grid2" style="margin-top:8px">
+        <input type="text" id="imgName" placeholder="pic" maxlength="16">
+        <button class="active" id="upBtn" onclick="uploadBleImage()">Send via BLE</button>
+      </div>
+      <div class="prog"><div id="progBar"></div></div>
+    </div>
+
+    <div class="card">
+      <h2>Keychain Gallery (<span id="fsInfo">0/0 KB</span>)</h2>
+      <div id="imgList"><div class="sub">Connect BLE to view saved images.</div></div>
+    </div>
+  </div>
+
+  <!-- TAB 3: FITNESS -->
+  <div id="tab3" class="hidden">
+    <div class="card" style="text-align:center">
+      <h2>Fitness Step Counter</h2>
+      <div style="font-size:2.6rem;font-weight:800;color:var(--mint)" id="stepVal">0</div>
+      <div class="sub" id="stepExtra">0.00 km • 0 kcal • Goal 5000</div>
+    </div>
+    <div class="card">
+      <h2>Goal Settings</h2>
+      <div class="grid2">
+        <input type="number" id="goalInp" value="5000" min="100" max="100000">
+        <div style="display:flex;gap:6px">
+          <button class="mint" style="flex:1" onclick="sendCmd('GOAL:'+document.getElementById('goalInp').value)">Save</button>
+          <button class="danger" onclick="sendCmd('RESET_STEPS')">Reset</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="tabs">
+    <button class="active" onclick="showTab(0,this)">Pet</button>
+    <button onclick="showTab(1,this)">Clocks</button>
+    <button onclick="showTab(2,this)">Images</button>
+    <button onclick="showTab(3,this)">Steps</button>
+  </div>
+  <div class="toast" id="toast"></div>
+
+<script>
+const SVC_UUID    = '4fafc201-1fb5-459e-8fcc-c5c9c331914b';
+const CMD_UUID    = 'beb5483e-36e1-4688-b7f5-ea07361b26a8';
+const STATUS_UUID = '1c95d5e3-d8f7-413a-bf3d-7a2e5d7be87e';
+const IMG_UUID    = 'd4e0e0d0-1a2b-11e9-ab14-d663bd873d93';
+
+let bleDev = null, chCmd = null, chStatus = null, chImg = null, loadedImg = null;
+const cvs = document.getElementById('cropCvs');
+const ctx = cvs.getContext('2d', {willReadFrequently:true});
+const enc = new TextEncoder(), dec = new TextDecoder();
+
+function toast(m){ const t=document.getElementById('toast'); t.textContent=m; t.classList.add('show'); setTimeout(()=>t.classList.remove('show'),2200); }
+function showTab(i,btn){
+  [0,1,2,3].forEach(k=>document.getElementById('tab'+k).classList.toggle('hidden', k!==i));
+  document.querySelectorAll('.tabs button').forEach(b=>b.classList.remove('active'));
+  btn.classList.add('active');
+}
+
+async function toggleBle(){
+  if(bleDev && bleDev.gatt.connected){ bleDev.gatt.disconnect(); return; }
+  if(!navigator.bluetooth){ toast('Use Android Chrome over HTTPS for Web Bluetooth'); return; }
+  try{
+    document.getElementById('connSub').textContent = 'Scanning...';
+    bleDev = await navigator.bluetooth.requestDevice({ filters:[{name:'Keychain-Pet'}], optionalServices:[SVC_UUID] });
+    bleDev.addEventListener('gattserverdisconnected', ()=>{
+      chCmd=chStatus=chImg=null;
+      document.getElementById('connSub').textContent='Disconnected';
+      document.getElementById('connBtn').textContent='Connect BLE';
+    });
+    const srv = await bleDev.gatt.connect();
+    const svc = await srv.getPrimaryService(SVC_UUID);
+    chCmd    = await svc.getCharacteristic(CMD_UUID);
+    chStatus = await svc.getCharacteristic(STATUS_UUID);
+    chImg    = await svc.getCharacteristic(IMG_UUID);
+
+    await chStatus.startNotifications();
+    chStatus.addEventListener('characteristicvaluechanged', e => applyStatus(dec.decode(e.target.value)));
+    const initVal = await chStatus.readValue();
+    applyStatus(dec.decode(initVal));
+
+    document.getElementById('connSub').textContent='Connected via BLE (Internet Kept)';
+    document.getElementById('connBtn').textContent='Disconnect';
+    await syncTime();
+    toast('Connected & Time Synced!');
+  } catch(e){
+    document.getElementById('connSub').textContent='Disconnected';
+    toast(e.message);
+  }
+}
+
+async function sendCmd(c){
+  if(!chCmd){ toast('Connect BLE first'); return; }
+  await chCmd.writeValueWithResponse(enc.encode(c));
+}
+async function syncTime(){ await sendCmd('TIME:' + Math.floor(Date.now()/1000)); }
+
+function applyStatus(txt){
+  try{
+    const d = JSON.parse(txt);
+    document.querySelectorAll('#modeBtns button').forEach(b=>b.classList.toggle('active', Number(b.dataset.m)===d.mode));
+    document.querySelectorAll('.clock-card').forEach(c=>c.classList.toggle('sel', Number(c.dataset.c)===d.clock && d.mode===1));
+    document.getElementById('stepVal').textContent = d.steps;
+    document.getElementById('goalInp').value = d.goal;
+    document.getElementById('stepExtra').textContent = `${(d.steps*0.00072).toFixed(2)} km • ${Math.floor(d.steps*0.04)} kcal • Goal ${d.goal}`;
+    document.getElementById('fsInfo').textContent = `${d.fsUsed}/${d.fsTot} KB`;
+
+    const list = document.getElementById('imgList');
+    list.innerHTML = d.imgs.length ? '' : '<div class="sub">No images yet.</div>';
+    d.imgs.forEach((im, idx)=>{
+      const row = document.createElement('div');
+      row.className = 'img-row';
+      row.innerHTML = `<span>${im}</span><div style="display:flex;gap:6px">
+        <button class="${(d.mode===3 && d.gIdx===idx)?'active':''}" onclick="sendCmd('SHOW:${idx}')">Show</button>
+        <button class="danger" onclick="sendCmd('DEL:${im}')">Del</button></div>`;
+      list.appendChild(row);
+    });
+  }catch(e){}
+}
+
+document.getElementById('fileInput').addEventListener('change', e=>{
+  const f=e.target.files[0]; if(!f) return;
+  document.getElementById('imgName').value = f.name.replace(/\.[^.]+$/,'').replace(/[^a-zA-Z0-9_-]/g,'').slice(0,16)||'pic';
+  const r=new FileReader();
+  r.onload=ev=>{
+    const im=new Image();
+    im.onload=()=>{
+      loadedImg=im;
+      const s=240/Math.min(im.width,im.height);
+      const zr=document.getElementById('zoomR');
+      zr.min=(s*0.4).toFixed(2); zr.max=(s*3).toFixed(2); zr.value=s.toFixed(2);
+      document.getElementById('panX').value=0; document.getElementById('panY').value=0;
+      drawPreview();
+    };
+    im.src=ev.target.result;
+  };
+  r.readAsDataURL(f);
+});
+
+function drawPreview(){
+  ctx.fillStyle='#000'; ctx.fillRect(0,0,240,240);
+  if(!loadedImg){ ctx.fillStyle='#64748b'; ctx.font='13px sans-serif'; ctx.textAlign='center'; ctx.fillText('Pick an image above',120,124); return; }
+  const z=parseFloat(document.getElementById('zoomR').value);
+  const px=parseFloat(document.getElementById('panX').value);
+  const py=parseFloat(document.getElementById('panY').value);
+  const w=loadedImg.width*z, h=loadedImg.height*z;
+  ctx.drawImage(loadedImg,(240-w)/2+px,(240-h)/2+py,w,h);
+}
+
+async function uploadBleImage(){
+  if(!chImg){ toast('Connect BLE first'); return; }
+  if(!loadedImg){ toast('Pick an image first'); return; }
+  const btn=document.getElementById('upBtn'), bar=document.getElementById('progBar');
+  btn.disabled=true;
+  try{
+    drawPreview();
+    const pxData = ctx.getImageData(0,0,240,240).data;
+    const raw = new Uint8Array(240*240*2);
+    for(let i=0,p=0;i<pxData.length;i+=4,p+=2){
+      const c=((pxData[i]&0xF8)<<8)|((pxData[i+1]&0xFC)<<3)|(pxData[i+2]>>3);
+      raw[p]=c&0xFF; raw[p+1]=(c>>8)&0xFF;
+    }
+    const name=(document.getElementById('imgName').value||'pic').replace(/[^a-zA-Z0-9_-]/g,'')||'pic';
+    const nb=enc.encode(name);
+    const start=new Uint8Array(5+nb.length);
+    start[0]=0x01;
+    new DataView(start.buffer).setUint32(1, raw.length, true);
+    start.set(nb, 5);
+    await chImg.writeValueWithResponse(start);
+
+    let chunkSz = 240;
+    let off = 0;
+    while(off < raw.length){
+      const end = Math.min(off + chunkSz, raw.length);
+      const pkt = new Uint8Array(1 + (end - off));
+      pkt[0] = 0x02;
+      pkt.set(raw.subarray(off, end), 1);
+      try {
+        await chImg.writeValueWithResponse(pkt);
+        off = end;
+        bar.style.width = Math.round((off/raw.length)*100) + '%';
+      } catch(err) {
+        if(chunkSz > 180) chunkSz = 180;
+        else if(chunkSz > 18) chunkSz = 18;
+        else throw err;
+      }
+    }
+    await chImg.writeValueWithResponse(new Uint8Array([0x03]));
+    toast('Uploaded!');
+  } catch(e){
+    toast('Upload error: ' + e.message);
+  } finally {
+    btn.disabled=false; bar.style.width='0%';
+  }
+}
+drawPreview();
+</script>
+</body>
+</html>

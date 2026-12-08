@@ -1,0 +1,349 @@
+#include <Arduino.h>
+#include <Preferences.h>
+#include <esp_sleep.h>
+#include <sys/time.h>
+#include <time.h>
+#include "config.h"
+#include "mpu6050_driver.h"
+#include "pet_ui.h"
+#include "ble_service.h"
+
+// ============================================================
+// RTC Memory (preserved across ESP32-S3 deep sleep)
+// ============================================================
+RTC_DATA_ATTR uint32_t rtcSteps       = 0;
+RTC_DATA_ATTR uint8_t  rtcMode        = MODE_PET;
+RTC_DATA_ATTR uint8_t  rtcClockStyle  = 0;
+RTC_DATA_ATTR int16_t  rtcGalleryIdx  = 0;
+RTC_DATA_ATTR bool     rtcTimeSynced  = false;
+RTC_DATA_ATTR uint32_t rtcBootMagic   = 0;
+
+static constexpr uint32_t BOOT_MAGIC = 0x5A3C19F2;
+
+// ============================================================
+// Core Modules & State
+// ============================================================
+Mpu6050Driver  imu;
+PetUi          ui;
+BleService     ble;
+Preferences    prefs;
+
+UiState        uiState;
+PortalSettings settings;
+
+uint32_t lastActivityMs   = 0;
+uint32_t lastFrameMs      = 0;
+uint32_t lastStepSaved    = 0;
+uint32_t splashUntilMs    = 0;
+
+// Button debounce / long-press tracking
+bool     btnWasDown       = false;
+uint32_t btnDownMs        = 0;
+bool     btnLongHandled   = false;
+
+void saveToNvs() {
+  prefs.begin("keychain", false);
+  prefs.putUInt("steps", uiState.steps);
+  prefs.putUInt("goal", settings.stepGoal);
+  prefs.putUChar("bri", settings.brightness);
+  prefs.putUChar("mode", (uint8_t)uiState.mode);
+  prefs.putUChar("cstyle", settings.clockStyle);
+  prefs.putShort("gidx", uiState.galleryIndex);
+  prefs.end();
+}
+
+// Seeds the ESP32 RTC from firmware compile date/time if clock isn't set yet
+void seedCompileTimeIfNeeded() {
+  if (time(nullptr) >= 1700000000) return;
+
+  const char* months = "JanFebMarAprMayJunJulAugSepOctNovDec";
+  char monStr[4] = {0};
+  int day = 1, year = 2026, hh = 0, mm = 0, ss = 0;
+  sscanf(__DATE__, "%3s %d %d", monStr, &day, &year);
+  sscanf(__TIME__, "%d:%d:%d", &hh, &mm, &ss);
+
+  const char* mPtr = strstr(months, monStr);
+  int month = mPtr ? (int)((mPtr - months) / 3) : 0;
+
+  struct tm t = {};
+  t.tm_year = year - 1900;
+  t.tm_mon  = month;
+  t.tm_mday = day;
+  t.tm_hour = hh;
+  t.tm_min  = mm;
+  t.tm_sec  = ss;
+  t.tm_isdst = -1;
+
+  time_t ep = mktime(&t);
+  if (ep > 1700000000) {
+    struct timeval tv = { .tv_sec = ep, .tv_usec = 0 };
+    settimeofday(&tv, nullptr);
+    uiState.timeSynced = true;
+    Serial.printf("[Time] Seeded from compile time: %s %s\n", __DATE__, __TIME__);
+  }
+}
+
+void syncRtcFromState() {
+  rtcSteps      = uiState.steps;
+  rtcMode       = (uint8_t)uiState.mode;
+  rtcClockStyle = settings.clockStyle;
+  rtcGalleryIdx = uiState.galleryIndex;
+  rtcTimeSynced = uiState.timeSynced;
+  rtcBootMagic  = BOOT_MAGIC;
+}
+
+void enterDeepSleep() {
+  Serial.println("[Power] Entering deep sleep...");
+  syncRtcFromState();
+  saveToNvs();
+  ble.stop();
+
+  ui.showSplash("SLEEPING", "Move to wake", nullptr, 0x52AA);
+  delay(450);
+  ui.setBrightness(0);
+
+  // Put MPU6050 into 20 Hz low-power cycle mode with Motion Interrupt on INT pin
+  imu.enterLowPowerMotionWake(DEFAULT_MOT_THRESHOLD, 2);
+
+  // Wake on MPU6050 INT rising HIGH (RTC GPIO4)
+  esp_sleep_enable_ext0_wakeup((gpio_num_t)PIN_MPU_INT, 1);
+
+#ifdef ESP_EXT1_WAKEUP_ANY_LOW
+  // Also allow waking via built-in BOOT button (GPIO0) on Core 3.x
+  esp_sleep_enable_ext1_wakeup(1ULL << PIN_BTN_MODE, ESP_EXT1_WAKEUP_ANY_LOW);
+#endif
+
+  esp_deep_sleep_start();
+}
+
+void handleLongPress() {
+  if (uiState.mode == MODE_CLOCK) {
+    settings.clockStyle = (settings.clockStyle + 1) % 4;
+    uiState.clockStyle = settings.clockStyle;
+    syncRtcFromState();
+    saveToNvs();
+    ble.notifyStatus();
+  } else {
+    ui.showSplash("BLUETOOTH", BLE_DEVICE_NAME, ble.isConnected() ? "Connected" : "Ready to Pair", 0x3EBF);
+    splashUntilMs = millis() + 2000;
+  }
+  lastActivityMs = millis();
+}
+
+void handleButton(uint32_t nowMs) {
+  bool down = (digitalRead(PIN_BTN_MODE) == LOW);
+
+  if (down && !btnWasDown) {
+    btnWasDown = true;
+    btnDownMs = nowMs;
+    btnLongHandled = false;
+    lastActivityMs = nowMs;
+  } else if (down && btnWasDown) {
+    // Long press (~1.1s) cycles Clock Style (in Clock mode) or shows BLE status
+    if (!btnLongHandled && (nowMs - btnDownMs >= 1100)) {
+      btnLongHandled = true;
+      handleLongPress();
+    }
+  } else if (!down && btnWasDown) {
+    btnWasDown = false;
+    if (!btnLongHandled && (nowMs - btnDownMs >= 35)) {
+      // Short press cycles UI modes
+      uiState.mode = (KeychainMode)((uiState.mode + 1) % MODE_COUNT);
+      if (uiState.mode == MODE_GALLERY) {
+        uiState.imageDirty = true;
+        uiState.imageOverlayUntilMs = nowMs + 2000;
+      }
+      if (uiState.mode == MODE_PET) {
+        uiState.mood = MOOD_HAPPY;
+        uiState.moodUntilMs = nowMs + 1400;
+      }
+      syncRtcFromState();
+      lastActivityMs = nowMs;
+    }
+  }
+}
+
+void handleImuEvents(uint32_t nowMs) {
+  imu.update(nowMs);
+  const ImuData& d = imu.data();
+
+  if (d.activeMotion) {
+    lastActivityMs = nowMs;
+    if (uiState.dimming) {
+      uiState.dimming = false;
+      ui.setBrightness(settings.brightness);
+    }
+  }
+
+  if (d.stepDetected) {
+    uiState.steps++;
+    uiState.lastStepFlashMs = nowMs;
+    rtcSteps = uiState.steps;
+
+    // Celebrate every 1000-step milestone or hitting daily goal!
+    if (uiState.steps == settings.stepGoal || (uiState.steps > 0 && uiState.steps % 1000 == 0)) {
+      uiState.mood = MOOD_LOVE;
+      uiState.moodUntilMs = nowMs + 3000;
+    }
+
+    if (uiState.steps - lastStepSaved >= 50) {
+      lastStepSaved = uiState.steps;
+      saveToNvs();
+    }
+  }
+
+  if (d.shook) {
+    lastActivityMs = nowMs;
+    if (uiState.mode == MODE_GALLERY && uiState.galleryCount > 1) {
+      ble.selectGalleryIndex(uiState.galleryIndex + 1);
+      uiState.imageOverlayUntilMs = nowMs + 2200;
+      syncRtcFromState();
+      ble.notifyStatus();
+    } else if (uiState.mode == MODE_CLOCK) {
+      settings.clockStyle = (settings.clockStyle + 1) % 4;
+      uiState.clockStyle = settings.clockStyle;
+      syncRtcFromState();
+      ble.notifyStatus();
+    } else if (uiState.mode == MODE_PET) {
+      uiState.mood = MOOD_DIZZY;
+      uiState.moodUntilMs = nowMs + 2400;
+    }
+  }
+
+  if (d.doubleTapped) {
+    lastActivityMs = nowMs;
+    // Double-tap always cycles modes: Pet -> Clock -> Steps -> Gallery -> Pet
+    uiState.mode = (KeychainMode)((uiState.mode + 1) % MODE_COUNT);
+    if (uiState.mode == MODE_GALLERY) {
+      uiState.imageDirty = true;
+      uiState.imageOverlayUntilMs = nowMs + 2000;
+    } else if (uiState.mode == MODE_PET) {
+      uiState.mood = MOOD_HAPPY;
+      uiState.moodUntilMs = nowMs + 1500;
+    }
+    syncRtcFromState();
+  }
+}
+
+void setup() {
+  Serial.begin(115200);
+  delay(80);
+
+  // Configure local timezone (e.g. IST-5:30) consistently across boot, NTP, and Web UI
+  setenv("TZ", TIMEZONE_POSIX, 1);
+  tzset();
+
+  pinMode(PIN_BTN_MODE, INPUT_PULLUP);
+
+  esp_sleep_wakeup_cause_t wakeCause = esp_sleep_get_wakeup_cause();
+  bool wokeFromSleep = (wakeCause == ESP_SLEEP_WAKEUP_EXT0 || wakeCause == ESP_SLEEP_WAKEUP_EXT1);
+
+  // Load persisted settings from NVS flash
+  prefs.begin("keychain", true);
+  uint32_t nvsSteps = prefs.getUInt("steps", 0);
+  settings.stepGoal = prefs.getUInt("goal", DEFAULT_STEP_GOAL);
+  settings.brightness = prefs.getUChar("bri", DEFAULT_BRIGHTNESS);
+  settings.clockStyle = prefs.getUChar("cstyle", 0);
+  uint8_t nvsMode = prefs.getUChar("mode", MODE_PET);
+  int16_t nvsGidx = prefs.getShort("gidx", 0);
+  prefs.end();
+
+  if (wokeFromSleep && rtcBootMagic == BOOT_MAGIC) {
+    uiState.steps        = rtcSteps;
+    uiState.mode         = (KeychainMode)(rtcMode < MODE_COUNT ? rtcMode : MODE_PET);
+    settings.clockStyle  = rtcClockStyle;
+    uiState.galleryIndex = rtcGalleryIdx;
+    uiState.timeSynced   = rtcTimeSynced;
+  } else {
+    uiState.steps        = nvsSteps;
+    uiState.mode         = (KeychainMode)(nvsMode < MODE_COUNT ? nvsMode : MODE_PET);
+    uiState.galleryIndex = nvsGidx;
+    seedCompileTimeIfNeeded();
+    syncRtcFromState();
+  }
+  uiState.stepGoal   = settings.stepGoal;
+  uiState.clockStyle = settings.clockStyle;
+  lastStepSaved      = uiState.steps;
+
+  // Initialize Display
+  if (!ui.begin()) {
+    Serial.println("[Boot] Display init failed!");
+  }
+  ui.setBrightness(settings.brightness);
+
+  // Initialize MPU-6050 IMU
+  imu.begin(PIN_I2C_SDA, PIN_I2C_SCL, PIN_MPU_INT);
+
+  // Initialize LittleFS & BLE GATT Service
+  ble.begin(&uiState, &settings);
+  ble.onSettingsChanged = []() {
+    syncRtcFromState();
+    saveToNvs();
+  };
+  ble.onResetSteps = []() {
+    uiState.steps = 0;
+    lastStepSaved = 0;
+    syncRtcFromState();
+    saveToNvs();
+  };
+  ble.onBrightnessChanged = [](uint8_t b) {
+    uiState.dimming = false;
+    ui.setBrightness(b);
+  };
+  ble.onImageChanged = []() {
+    ui.invalidateImageCache();
+    syncRtcFromState();
+    saveToNvs();
+  };
+
+  if (!wokeFromSleep) {
+    ui.showSplash("KEYCHAIN", BLE_DEVICE_NAME, "Bluetooth Ready", 0x3EBF);
+    splashUntilMs = millis() + 2000;
+  } else {
+    uiState.mood = MOOD_HAPPY;
+    uiState.moodUntilMs = millis() + 1400;
+  }
+
+  lastActivityMs = millis();
+  lastFrameMs = millis();
+  Serial.println("[Boot] Smart Keychain Ready (BLE)!");
+}
+
+void loop() {
+  uint32_t nowMs = millis();
+
+  ble.update(nowMs);
+  if (uiState.timeSynced && !rtcTimeSynced) {
+    rtcTimeSynced = true;
+  }
+  handleButton(nowMs);
+  handleImuEvents(nowMs);
+
+  // Render UI (~20 FPS when BLE connected, ~30 FPS standalone; pause SPI during BLE image upload)
+  uint32_t frameInterval = 33;
+  if (uiState.mode == MODE_GALLERY && !uiState.imageDirty && nowMs > uiState.imageOverlayUntilMs) {
+    frameInterval = 200;
+  } else if (ble.isConnected()) {
+    frameInterval = 50;
+  }
+  if (!ble.isUploading() && nowMs >= splashUntilMs && (nowMs - lastFrameMs >= frameInterval)) {
+    lastFrameMs = nowMs;
+    ui.render(imu.data(), uiState, nowMs);
+  }
+
+  // Power management when no phone is connected over BLE
+  if (!ble.isConnected() && !ble.isUploading()) {
+    uint32_t idleMs = nowMs - lastActivityMs;
+    if (!uiState.dimming && idleMs >= DEFAULT_DIM_MS) {
+      uiState.dimming = true;
+      uiState.mood = MOOD_SLEEPY;
+      uiState.moodUntilMs = 0;
+      ui.setBrightness(28);
+    }
+    if (idleMs >= DEFAULT_SLEEP_MS) {
+      enterDeepSleep();
+    }
+  }
+
+  delay(5);
+}

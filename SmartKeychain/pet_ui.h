@@ -15,14 +15,30 @@ enum PetMood : uint8_t {
 };
 
 struct UiState {
-  KeychainMode mode = MODE_PET;
+  KeychainMode mode = MODE_CLOCK;
   uint32_t steps = 0;
   uint32_t stepGoal = DEFAULT_STEP_GOAL;
   bool timeSynced = false;
   bool bleConnected = false;
-  uint8_t clockStyle = 0;  // 0=Cyber Ring, 1=Classic Analog, 2=Minimal Bold, 3=Retro Neon
+  uint8_t clockStyle = 0;  // 0=Cyber, 1=Analog, 2=Minimal, 3=Retro, 4=Custom Face
+  CustomClockConfig customClock;
   bool dimming = false;
   uint32_t lastStepFlashMs = 0;
+
+  // Stopwatch & Timer state
+  bool timerMode = false;          // false=Stopwatch, true=Countdown Timer
+  bool swRunning = false;
+  uint32_t swElapsedMs = 0;
+  uint32_t swLastTickMs = 0;
+  uint32_t timerSetMs = 60000;     // Default 1-min timer
+  uint32_t timerLeftMs = 60000;
+  bool timerDone = false;
+
+  // Alert / Watch Notification overlay
+  String alertTitle = "";
+  String alertBody = "";
+  uint32_t alertUntilMs = 0;
+  bool findWatchFlash = false;
 
   // Pet state
   PetMood mood = MOOD_NORMAL;
@@ -57,8 +73,12 @@ public:
 private:
   void renderPet(const ImuData& imu, UiState& state, uint32_t nowMs);
   void renderClock(const ImuData& imu, const UiState& state, uint32_t nowMs);
+  void renderCustomClock(const struct tm& tmNow, const UiState& state, uint32_t nowMs);
   void renderSteps(const UiState& state, uint32_t nowMs);
+  void renderStopwatch(const UiState& state, uint32_t nowMs);
   void renderGallery(UiState& state, uint32_t nowMs);
+  void renderAlertOverlay(const UiState& state, uint32_t nowMs);
+  bool loadImageToCanvas(const String& path);
 
   void drawArcRing(int16_t cx, int16_t cy, int16_t r, int16_t thickness,
                    float startDeg, float sweepDeg, uint16_t color);

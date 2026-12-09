@@ -19,9 +19,23 @@ import java.nio.ByteOrder
 import java.util.ArrayDeque
 import java.util.UUID
 
+data class CustomClockConfig(
+    val layout: Int = 0,
+    val color565: Int = 0x07FF,
+    val ringStyle: Int = 2,
+    val is12h: Boolean = false,
+    val showDate: Boolean = true,
+    val showSteps: Boolean = true,
+    val showSeconds: Boolean = true,
+    val useBgImage: Boolean = false
+)
+
 data class KeychainStatus(
     val mode: Int = 0,
     val clockStyle: Int = 0,
+    val swRunning: Boolean = false,
+    val timerMode: Boolean = false,
+    val customClock: CustomClockConfig = CustomClockConfig(),
     val steps: Int = 0,
     val goal: Int = 5000,
     val galleryIdx: Int = 0,
@@ -222,9 +236,28 @@ class BleManager(private val context: Context) {
             if (arr != null) {
                 for (i in 0 until arr.length()) list.add(arr.getString(i))
             }
+            val cclkStr = obj.optString("cclk", "0,2047,2,0,1,1,1,0")
+            val cParts = cclkStr.split(",")
+            val customClock = if (cParts.size >= 8) {
+                CustomClockConfig(
+                    layout = cParts[0].toIntOrNull()?.coerceIn(0, 2) ?: 0,
+                    color565 = cParts[1].toIntOrNull() ?: 0x07FF,
+                    ringStyle = cParts[2].toIntOrNull()?.coerceIn(0, 3) ?: 2,
+                    is12h = cParts[3].toIntOrNull() == 1,
+                    showDate = cParts[4].toIntOrNull() != 0,
+                    showSteps = cParts[5].toIntOrNull() != 0,
+                    showSeconds = cParts[6].toIntOrNull() != 0,
+                    useBgImage = cParts[7].toIntOrNull() == 1
+                )
+            } else {
+                CustomClockConfig()
+            }
             _status.value = KeychainStatus(
                 mode = obj.optInt("mode", 0),
                 clockStyle = obj.optInt("clock", 0),
+                swRunning = obj.optInt("swRun", 0) == 1,
+                timerMode = obj.optInt("tMode", 0) == 1,
+                customClock = customClock,
                 steps = obj.optInt("steps", 0),
                 goal = obj.optInt("goal", 5000),
                 galleryIdx = obj.optInt("gIdx", 0),

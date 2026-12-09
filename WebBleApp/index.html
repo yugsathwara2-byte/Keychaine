@@ -15,7 +15,9 @@
   .sub{font-size:.78rem;color:var(--mut)}
   .card{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:14px;margin-bottom:12px}
   .card h2{font-size:.82rem;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);margin:0 0 10px}
+  .grid5{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
   .grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+  .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
   .grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
   button{background:#1c2638;color:var(--txt);border:1px solid var(--border);border-radius:10px;padding:10px 8px;font-size:.84rem;font-weight:600;cursor:pointer}
   button.active{background:var(--acc);color:#041016;border-color:var(--acc)}
@@ -48,15 +50,44 @@
     <button class="active" id="connBtn" onclick="toggleBle()">Connect BLE</button>
   </div>
 
-  <!-- TAB 0: PET & MODES -->
+  <!-- TAB 0: WATCH & TOOLS -->
   <div id="tab0">
     <div class="card">
-      <h2>Screen Mode</h2>
-      <div class="grid4" id="modeBtns">
-        <button data-m="0" onclick="sendCmd('MODE:0')">Pet</button>
-        <button data-m="1" onclick="sendCmd('MODE:1')">Clock</button>
-        <button data-m="2" onclick="sendCmd('MODE:2')">Steps</button>
-        <button data-m="3" onclick="sendCmd('MODE:3')">Gallery</button>
+      <h2>Smartwatch Mode</h2>
+      <div class="grid5" id="modeBtns">
+        <button data-m="0" onclick="sendCmd('MODE:0')">Clock</button>
+        <button data-m="1" onclick="sendCmd('MODE:1')">Steps</button>
+        <button data-m="2" onclick="sendCmd('MODE:2')">Timer</button>
+        <button data-m="3" onclick="sendCmd('MODE:3')">Pet</button>
+        <button data-m="4" onclick="sendCmd('MODE:4')">Photos</button>
+      </div>
+    </div>
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+        <h2 style="margin:0">Stopwatch &amp; Timer</h2>
+        <span class="sub" id="swState">STOPWATCH • PAUSED</span>
+      </div>
+      <div class="grid3" style="margin-bottom:8px">
+        <button class="mint" id="swToggleBtn" onclick="sendCmd('SW:TOGGLE')">Start / Pause</button>
+        <button onclick="sendCmd('SW:RESET')">Reset</button>
+        <button onclick="sendCmd('MODE:2')">Show</button>
+      </div>
+      <div class="grid4">
+        <button onclick="sendCmd('TIMER:60')">1m</button>
+        <button onclick="sendCmd('TIMER:180')">3m</button>
+        <button onclick="sendCmd('TIMER:300')">5m</button>
+        <button onclick="sendCmd('TIMER:600')">10m</button>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Watch Alert &amp; Find Watch</h2>
+      <div class="grid2" style="margin-bottom:8px">
+        <input type="text" id="alTitle" value="Reminder" placeholder="Title" maxlength="18">
+        <input type="text" id="alBody" value="Check phone!" placeholder="Message" maxlength="36">
+      </div>
+      <div class="grid2">
+        <button class="active" onclick="sendAlert()">Send Alert</button>
+        <button class="pink" onclick="sendCmd('FIND_WATCH')">Find Watch</button>
       </div>
     </div>
     <div class="card">
@@ -70,11 +101,11 @@
     </div>
   </div>
 
-  <!-- TAB 1: CLOCK GALLERY -->
+  <!-- TAB 1: CLOCK GALLERY & CUSTOM DESIGNER -->
   <div id="tab1" class="hidden">
     <div class="card">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-        <h2 style="margin:0">Clock Face Gallery</h2>
+        <h2 style="margin:0">Watch Face Gallery</h2>
         <button class="mint" onclick="syncTime()">Sync Time</button>
       </div>
       <div class="clock-card" data-c="0" onclick="sendCmd('CLOCK:0')">
@@ -93,6 +124,44 @@
         <div class="clock-dot" style="border-color:#f472b6"></div>
         <div><b>Retro Neon</b><div class="sub">Magenta &amp; cyan neon ring</div></div>
       </div>
+      <div class="clock-card" data-c="4" onclick="sendCmd('CLOCK:4')">
+        <div class="clock-dot" style="border-color:#fbbf24"></div>
+        <div><b>Custom Watch Face</b><div class="sub">Your custom layout, color, ring &amp; wallpaper</div></div>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Custom Clock Designer</h2>
+      <div class="grid2" style="margin-bottom:8px">
+        <div>
+          <label class="sub">Layout</label>
+          <select id="ccLayout" style="width:100%;padding:9px;border-radius:9px;border:1px solid var(--border);background:#0d131d;color:var(--txt)">
+            <option value="0">Digital</option>
+            <option value="1">Analog</option>
+            <option value="2">Hybrid</option>
+          </select>
+        </div>
+        <div>
+          <label class="sub">Ring Style</label>
+          <select id="ccRing" style="width:100%;padding:9px;border-radius:9px;border:1px solid var(--border);background:#0d131d;color:var(--txt)">
+            <option value="0">None</option>
+            <option value="1">Ticks</option>
+            <option value="2" selected>Second Arc</option>
+            <option value="3">Neon Double</option>
+          </select>
+        </div>
+      </div>
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+        <span class="sub">Accent Color</span>
+        <input type="color" id="ccColor" value="#22d3ee" style="width:64px;height:32px;border:none;background:transparent">
+      </div>
+      <div class="grid2" style="font-size:.82rem;margin-bottom:10px">
+        <label><input type="checkbox" id="cc12h"> 12h AM/PM</label>
+        <label><input type="checkbox" id="ccDate" checked> Show Date</label>
+        <label><input type="checkbox" id="ccSteps" checked> Show Steps</label>
+        <label><input type="checkbox" id="ccSecs" checked> Show Seconds</label>
+        <label><input type="checkbox" id="ccBg"> Photo Background</label>
+      </div>
+      <button class="active" style="width:100%" onclick="applyCustomClock()">Apply Custom Watch Face</button>
     </div>
   </div>
 
@@ -141,9 +210,9 @@
   </div>
 
   <div class="tabs">
-    <button class="active" onclick="showTab(0,this)">Pet</button>
+    <button class="active" onclick="showTab(0,this)">Watch</button>
     <button onclick="showTab(1,this)">Clocks</button>
-    <button onclick="showTab(2,this)">Images</button>
+    <button onclick="showTab(2,this)">Photos</button>
     <button onclick="showTab(3,this)">Steps</button>
   </div>
   <div class="toast" id="toast"></div>
@@ -203,12 +272,39 @@ async function sendCmd(c){
   await chCmd.writeValueWithResponse(enc.encode(c));
 }
 async function syncTime(){ await sendCmd('TIME:' + Math.floor(Date.now()/1000)); }
+async function sendAlert(){
+  const t = (document.getElementById('alTitle').value||'Alert').replace(/\|/g,' ');
+  const b = (document.getElementById('alBody').value||'Ping!').replace(/\|/g,' ');
+  await sendCmd(`ALERT:${t}|${b}`);
+}
+async function applyCustomClock(){
+  const hex = document.getElementById('ccColor').value.replace('#','');
+  const r = parseInt(hex.slice(0,2),16), g = parseInt(hex.slice(2,4),16), b = parseInt(hex.slice(4,6),16);
+  const c565 = ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3);
+  const cmd = `CUSTOM_CLK:${document.getElementById('ccLayout').value},${c565},${document.getElementById('ccRing').value},${document.getElementById('cc12h').checked?1:0},${document.getElementById('ccDate').checked?1:0},${document.getElementById('ccSteps').checked?1:0},${document.getElementById('ccSecs').checked?1:0},${document.getElementById('ccBg').checked?1:0}`;
+  await sendCmd(cmd);
+  await sendCmd('CLOCK:4');
+  toast('Custom watch face applied!');
+}
 
 function applyStatus(txt){
   try{
     const d = JSON.parse(txt);
     document.querySelectorAll('#modeBtns button').forEach(b=>b.classList.toggle('active', Number(b.dataset.m)===d.mode));
-    document.querySelectorAll('.clock-card').forEach(c=>c.classList.toggle('sel', Number(c.dataset.c)===d.clock && d.mode===1));
+    document.querySelectorAll('.clock-card').forEach(c=>c.classList.toggle('sel', Number(c.dataset.c)===d.clock && d.mode===0));
+    document.getElementById('swState').textContent = (d.tMode ? 'TIMER' : 'STOPWATCH') + (d.swRun ? ' • RUNNING' : ' • PAUSED');
+    if (d.cclk) {
+      const p = d.cclk.split(',');
+      if (p.length >= 8) {
+        document.getElementById('ccLayout').value = p[0];
+        document.getElementById('ccRing').value = p[2];
+        document.getElementById('cc12h').checked = Number(p[3])===1;
+        document.getElementById('ccDate').checked = Number(p[4])!==0;
+        document.getElementById('ccSteps').checked = Number(p[5])!==0;
+        document.getElementById('ccSecs').checked = Number(p[6])!==0;
+        document.getElementById('ccBg').checked = Number(p[7])===1;
+      }
+    }
     document.getElementById('stepVal').textContent = d.steps;
     document.getElementById('goalInp').value = d.goal;
     document.getElementById('stepExtra').textContent = `${(d.steps*0.00072).toFixed(2)} km • ${Math.floor(d.steps*0.04)} kcal • Goal ${d.goal}`;
@@ -220,7 +316,7 @@ function applyStatus(txt){
       const row = document.createElement('div');
       row.className = 'img-row';
       row.innerHTML = `<span>${im}</span><div style="display:flex;gap:6px">
-        <button class="${(d.mode===3 && d.gIdx===idx)?'active':''}" onclick="sendCmd('SHOW:${idx}')">Show</button>
+        <button class="${(d.mode===4 && d.gIdx===idx)?'active':''}" onclick="sendCmd('SHOW:${idx}')">Show</button>
         <button class="danger" onclick="sendCmd('DEL:${im}')">Del</button></div>`;
       list.appendChild(row);
     });

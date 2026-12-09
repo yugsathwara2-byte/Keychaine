@@ -12,8 +12,9 @@
 // RTC Memory (preserved across ESP32-S3 deep sleep)
 // ============================================================
 RTC_DATA_ATTR uint32_t rtcSteps       = 0;
-RTC_DATA_ATTR uint8_t  rtcMode        = MODE_PET;
+RTC_DATA_ATTR uint8_t  rtcMode        = MODE_CLOCK;
 RTC_DATA_ATTR uint8_t  rtcClockStyle  = 0;
+RTC_DATA_ATTR CustomClockConfig rtcCustomClock;
 RTC_DATA_ATTR int16_t  rtcGalleryIdx  = 0;
 RTC_DATA_ATTR bool     rtcTimeSynced  = false;
 RTC_DATA_ATTR uint32_t rtcBootMagic   = 0;
@@ -48,6 +49,7 @@ void saveToNvs() {
   prefs.putUChar("bri", settings.brightness);
   prefs.putUChar("mode", (uint8_t)uiState.mode);
   prefs.putUChar("cstyle", settings.clockStyle);
+  prefs.putBytes("cclk", &settings.customClock, sizeof(CustomClockConfig));
   prefs.putShort("gidx", uiState.galleryIndex);
   prefs.end();
 }
@@ -84,12 +86,13 @@ void seedCompileTimeIfNeeded() {
 }
 
 void syncRtcFromState() {
-  rtcSteps      = uiState.steps;
-  rtcMode       = (uint8_t)uiState.mode;
-  rtcClockStyle = settings.clockStyle;
-  rtcGalleryIdx = uiState.galleryIndex;
-  rtcTimeSynced = uiState.timeSynced;
-  rtcBootMagic  = BOOT_MAGIC;
+  rtcSteps       = uiState.steps;
+  rtcMode        = (uint8_t)uiState.mode;
+  rtcClockStyle  = settings.clockStyle;
+  rtcCustomClock = settings.customClock;
+  rtcGalleryIdx  = uiState.galleryIndex;
+  rtcTimeSynced  = uiState.timeSynced;
+  rtcBootMagic   = BOOT_MAGIC;
 }
 
 void enterDeepSleep() {
@@ -118,11 +121,16 @@ void enterDeepSleep() {
 
 void handleLongPress() {
   if (uiState.mode == MODE_CLOCK) {
-    settings.clockStyle = (settings.clockStyle + 1) % 4;
+    settings.clockStyle = (settings.clockStyle + 1) % 5;
     uiState.clockStyle = settings.clockStyle;
     syncRtcFromState();
     saveToNvs();
     ble.notifyStatus();
+  } else if (uiState.mode == MODE_STOPWATCH) {
+    uiState.swRunning = false;
+    uiState.timerDone = false;
+    if (uiState.timerMode) uiState.timerLeftMs = uiState.timerSetMs;
+    else uiState.swElapsedMs = 0;
   } else {
     ui.showSplash("BLUETOOTH", BLE_DEVICE_NAME, ble.isConnected() ? "Connected" : "Ready to Pair", 0x3EBF);
     splashUntilMs = millis() + 2000;
@@ -200,10 +208,19 @@ void handleImuEvents(uint32_t nowMs) {
       syncRtcFromState();
       ble.notifyStatus();
     } else if (uiState.mode == MODE_CLOCK) {
-      settings.clockStyle = (settings.clockStyle + 1) % 4;
+      settings.clockStyle = (settings.clockStyle + 1) % 5;
       uiState.clockStyle = settings.clockStyle;
       syncRtcFromState();
       ble.notifyStatus();
+    } else if (uiState.mode == MODE_STOPWATCH) {
+      if (uiState.timerDone) {
+        uiState.timerDone = false;
+        uiState.timerLeftMs = uiState.timerSetMs;
+        uiState.swRunning = false;
+      } else {
+        uiState.swRunning = !uiState.swRunning;
+        uiState.swLastTickMs = nowMs;
+      }
     } else if (uiState.mode == MODE_PET) {
       uiState.mood = MOOD_DIZZY;
       uiState.moodUntilMs = nowMs + 2400;
@@ -212,7 +229,13 @@ void handleImuEvents(uint32_t nowMs) {
 
   if (d.doubleTapped) {
     lastActivityMs = nowMs;
-    // Double-tap always cycles modes: Pet -> Clock -> Steps -> Gallery -> Pet
+    if (uiState.alertUntilMs > nowMs) {
+      // Double-tap dismisses an active alert / find-watch banner
+      uiState.alertUntilMs = 0;
+      uiState.findWatchFlash = false;
+      return;
+    }
+    // Double-tap cycles smartwatch modes: Clock -> Steps -> Stopwatch -> Pet -> Gallery
     uiState.mode = (KeychainMode)((uiState.mode + 1) % MODE_COUNT);
     if (uiState.mode == MODE_GALLERY) {
       uiState.imageDirty = true;
@@ -244,26 +267,31 @@ void setup() {
   settings.stepGoal = prefs.getUInt("goal", DEFAULT_STEP_GOAL);
   settings.brightness = prefs.getUChar("bri", DEFAULT_BRIGHTNESS);
   settings.clockStyle = prefs.getUChar("cstyle", 0);
-  uint8_t nvsMode = prefs.getUChar("mode", MODE_PET);
+  if (prefs.getBytesLength("cclk") == sizeof(CustomClockConfig)) {
+    prefs.getBytes("cclk", &settings.customClock, sizeof(CustomClockConfig));
+  }
+  uint8_t nvsMode = prefs.getUChar("mode", MODE_CLOCK);
   int16_t nvsGidx = prefs.getShort("gidx", 0);
   prefs.end();
 
   if (wokeFromSleep && rtcBootMagic == BOOT_MAGIC) {
     uiState.steps        = rtcSteps;
-    uiState.mode         = (KeychainMode)(rtcMode < MODE_COUNT ? rtcMode : MODE_PET);
+    uiState.mode         = (KeychainMode)(rtcMode < MODE_COUNT ? rtcMode : MODE_CLOCK);
     settings.clockStyle  = rtcClockStyle;
+    settings.customClock = rtcCustomClock;
     uiState.galleryIndex = rtcGalleryIdx;
     uiState.timeSynced   = rtcTimeSynced;
   } else {
     uiState.steps        = nvsSteps;
-    uiState.mode         = (KeychainMode)(nvsMode < MODE_COUNT ? nvsMode : MODE_PET);
+    uiState.mode         = (KeychainMode)(nvsMode < MODE_COUNT ? nvsMode : MODE_CLOCK);
     uiState.galleryIndex = nvsGidx;
     seedCompileTimeIfNeeded();
     syncRtcFromState();
   }
-  uiState.stepGoal   = settings.stepGoal;
-  uiState.clockStyle = settings.clockStyle;
-  lastStepSaved      = uiState.steps;
+  uiState.stepGoal    = settings.stepGoal;
+  uiState.clockStyle  = settings.clockStyle;
+  uiState.customClock = settings.customClock;
+  lastStepSaved       = uiState.steps;
 
   // Initialize Display
   if (!ui.begin()) {
@@ -309,6 +337,29 @@ void setup() {
   Serial.println("[Boot] Smart Keychain Ready (BLE)!");
 }
 
+void updateStopwatch(uint32_t nowMs) {
+  if (!uiState.swRunning) return;
+  uint32_t dt = nowMs - uiState.swLastTickMs;
+  uiState.swLastTickMs = nowMs;
+
+  if (uiState.timerMode) {
+    if (uiState.timerLeftMs > dt) {
+      uiState.timerLeftMs -= dt;
+    } else {
+      uiState.timerLeftMs = 0;
+      uiState.swRunning = false;
+      uiState.timerDone = true;
+      uiState.alertTitle = "TIMER";
+      uiState.alertBody = "Time is up!";
+      uiState.alertUntilMs = nowMs + 6000;
+    }
+    lastActivityMs = nowMs; // Stay awake while countdown timer runs
+  } else {
+    uiState.swElapsedMs += dt;
+    lastActivityMs = nowMs; // Stay awake while stopwatch runs
+  }
+}
+
 void loop() {
   uint32_t nowMs = millis();
 
@@ -316,12 +367,15 @@ void loop() {
   if (uiState.timeSynced && !rtcTimeSynced) {
     rtcTimeSynced = true;
   }
+  updateStopwatch(nowMs);
   handleButton(nowMs);
   handleImuEvents(nowMs);
 
-  // Render UI (~20 FPS when BLE connected, ~30 FPS standalone; pause SPI during BLE image upload)
+  // Render UI (~20 FPS when BLE connected, ~30 FPS standalone; 5 FPS for static photo/bg)
   uint32_t frameInterval = 33;
-  if (uiState.mode == MODE_GALLERY && !uiState.imageDirty && nowMs > uiState.imageOverlayUntilMs) {
+  if (uiState.mode == MODE_GALLERY && !uiState.imageDirty && nowMs > uiState.imageOverlayUntilMs && uiState.alertUntilMs <= nowMs) {
+    frameInterval = 200;
+  } else if (uiState.mode == MODE_CLOCK && uiState.clockStyle == 4 && uiState.customClock.useBgImage) {
     frameInterval = 200;
   } else if (ble.isConnected()) {
     frameInterval = 50;

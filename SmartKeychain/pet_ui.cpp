@@ -80,21 +80,30 @@ void PetUi::render(const ImuData& imu, UiState& state, uint32_t nowMs) {
   }
 
   switch (state.mode) {
-    case MODE_PET:
-      renderPet(imu, state, nowMs);
-      break;
     case MODE_CLOCK:
       renderClock(imu, state, nowMs);
       break;
     case MODE_STEPS:
       renderSteps(state, nowMs);
       break;
+    case MODE_STOPWATCH:
+      renderStopwatch(state, nowMs);
+      break;
+    case MODE_PET:
+      renderPet(imu, state, nowMs);
+      break;
     case MODE_GALLERY:
       renderGallery(state, nowMs);
       break;
     default:
-      renderPet(imu, state, nowMs);
+      renderClock(imu, state, nowMs);
       break;
+  }
+
+  if (state.alertUntilMs > nowMs) {
+    renderAlertOverlay(state, nowMs);
+  } else if (state.findWatchFlash) {
+    state.findWatchFlash = false;
   }
 
   flushCanvas();
@@ -252,7 +261,11 @@ void PetUi::renderClock(const ImuData& imu, const UiState& state, uint32_t nowMs
     return;
   }
 
-  uint8_t style = state.clockStyle % 4;
+  uint8_t style = state.clockStyle % 5;
+  if (style == 4) {
+    renderCustomClock(tmNow, state, nowMs);
+    return;
+  }
   char dateBuf[20];
   strftime(dateBuf, sizeof(dateBuf), "%a %b %d", &tmNow);
   for (int i = 0; dateBuf[i]; i++) dateBuf[i] = toupper(dateBuf[i]);
@@ -340,6 +353,180 @@ void PetUi::renderClock(const ImuData& imu, const UiState& state, uint32_t nowMs
   drawBleBadge(120, 34, state.bleConnected);
 }
 
+bool PetUi::loadImageToCanvas(const String& path) {
+  if (path.isEmpty()) return false;
+  File f = LittleFS.open(path, "r");
+  if (!f || f.size() != (size_t)(SCREEN_W * SCREEN_H * 2)) {
+    if (f) f.close();
+    return false;
+  }
+  uint16_t* dst = _canvas->getBuffer();
+  constexpr int16_t CHUNK_ROWS = 10;
+  for (int16_t y = 0; y < SCREEN_H; y += CHUNK_ROWS) {
+    size_t bytesNeeded = (size_t)SCREEN_W * CHUNK_ROWS * 2;
+    f.read((uint8_t*)(dst + (size_t)y * SCREEN_W), bytesNeeded);
+  }
+  f.close();
+  return true;
+}
+
+void PetUi::renderCustomClock(const struct tm& tmNow, const UiState& state, uint32_t nowMs) {
+  (void)nowMs;
+  const CustomClockConfig& cfg = state.customClock;
+  bool hasBg = false;
+  if (cfg.useBgImage && !state.currentImagePath.isEmpty()) {
+    hasBg = loadImageToCanvas(state.currentImagePath);
+    if (hasBg) {
+      _cachedImgLoaded = false; // Canvas buffer was overwritten by custom clock
+      _canvas->drawCircle(120, 120, 119, COL_BG);
+    }
+  }
+  if (!hasBg) {
+    _canvas->fillScreen(COL_BG);
+  }
+
+  uint16_t acc = cfg.accent565;
+
+  // Ring / bezel style: 0=None, 1=60-Tick, 2=Second Arc, 3=Neon Double
+  if (cfg.ringStyle == 1) {
+    for (int i = 0; i < 60; i++) {
+      float ang = (i * 6.0f - 90.0f) * 0.0174533f;
+      bool major = (i % 5 == 0);
+      _canvas->drawLine(120 + cosf(ang) * (major ? 105 : 111), 120 + sinf(ang) * (major ? 105 : 111),
+                        120 + cosf(ang) * 117, 120 + sinf(ang) * 117, major ? acc : COL_DARK_RING);
+    }
+  } else if (cfg.ringStyle == 2) {
+    float secSweep = (tmNow.tm_sec / 60.0f) * 360.0f;
+    drawArcRing(120, 120, 110, 5, -90.0f, secSweep, acc);
+  } else if (cfg.ringStyle == 3) {
+    _canvas->drawCircle(120, 120, 116, acc);
+    _canvas->drawCircle(120, 120, 111, COL_WHITE);
+    float secSweep = (tmNow.tm_sec / 60.0f) * 360.0f;
+    drawArcRing(120, 120, 104, 4, -90.0f, secSweep, acc);
+  }
+
+  // Format hour (12h vs 24h)
+  int dispHour = tmNow.tm_hour;
+  const char* ampm = "";
+  if (cfg.is12h) {
+    ampm = (dispHour >= 12) ? "PM" : "AM";
+    dispHour %= 12;
+    if (dispHour == 0) dispHour = 12;
+  }
+
+  char dateBuf[20];
+  strftime(dateBuf, sizeof(dateBuf), "%a %b %d", &tmNow);
+  for (int i = 0; dateBuf[i]; i++) dateBuf[i] = toupper(dateBuf[i]);
+
+  // Layout: 0=Digital, 1=Analog, 2=Hybrid (Analog + Digital pill)
+  if (cfg.layout == 1 || cfg.layout == 2) {
+    if (hasBg) _canvas->fillCircle(120, 120, 6, COL_BG);
+    float hrAng  = (((tmNow.tm_hour % 12) + tmNow.tm_min / 60.0f) * 30.0f - 90.0f) * 0.0174533f;
+    float minAng = ((tmNow.tm_min + tmNow.tm_sec / 60.0f) * 6.0f - 90.0f) * 0.0174533f;
+    float secAng = (tmNow.tm_sec * 6.0f - 90.0f) * 0.0174533f;
+
+    for (int w = -2; w <= 2; w++) {
+      _canvas->drawLine(120 + w, 120, 120 + w + cosf(hrAng) * 52, 120 + sinf(hrAng) * 52, COL_WHITE);
+    }
+    for (int w = -1; w <= 1; w++) {
+      _canvas->drawLine(120 + w, 120, 120 + w + cosf(minAng) * 82, 120 + sinf(minAng) * 82, acc);
+    }
+    if (cfg.showSeconds) {
+      _canvas->drawLine(120, 120, 120 + cosf(secAng) * 94, 120 + sinf(secAng) * 94, COL_PINK);
+    }
+    _canvas->fillCircle(120, 120, 5, COL_WHITE);
+
+    if (cfg.layout == 2) {
+      _canvas->fillRoundRect(74, 144, 92, 22, 11, COL_BG);
+      char tbuf[12];
+      snprintf(tbuf, sizeof(tbuf), "%02d:%02d%s", dispHour, tmNow.tm_min, ampm);
+      drawCenteredText(tbuf, 151, 1, COL_WHITE);
+    }
+    if (cfg.showDate) {
+      if (hasBg) _canvas->fillRoundRect(58, 52, 124, 18, 9, COL_BG);
+      drawCenteredText(dateBuf, 57, 1, acc);
+    }
+  } else {
+    // Digital Layout
+    if (hasBg) {
+      _canvas->fillRoundRect(34, 62, 172, 110, 18, COL_BG);
+      _canvas->drawRoundRect(34, 62, 172, 110, 18, acc);
+    }
+    if (cfg.showDate) {
+      drawCenteredText(dateBuf, 70, 2, acc);
+    }
+    char timeBuf[10];
+    snprintf(timeBuf, sizeof(timeBuf), "%02d:%02d", dispHour, tmNow.tm_min);
+    drawCenteredText(timeBuf, 98, 5, COL_WHITE);
+
+    if (cfg.showSeconds || cfg.is12h) {
+      char subBuf[12];
+      if (cfg.showSeconds && cfg.is12h) snprintf(subBuf, sizeof(subBuf), ":%02d %s", tmNow.tm_sec, ampm);
+      else if (cfg.showSeconds) snprintf(subBuf, sizeof(subBuf), ":%02d", tmNow.tm_sec);
+      else snprintf(subBuf, sizeof(subBuf), "%s", ampm);
+      drawCenteredText(subBuf, 146, 2, acc);
+    }
+  }
+
+  if (cfg.showSteps) {
+    _canvas->fillRoundRect(68, 184, 104, 22, 11, COL_BG);
+    char stepBuf[16];
+    snprintf(stepBuf, sizeof(stepBuf), "%lu STP", (unsigned long)state.steps);
+    drawCenteredText(stepBuf, 191, 1, COL_MINT);
+  }
+  drawBleBadge(120, 34, state.bleConnected);
+}
+
+void PetUi::renderStopwatch(const UiState& state, uint32_t nowMs) {
+  _canvas->fillScreen(COL_BG);
+
+  if (state.timerMode) {
+    bool alertPulse = state.timerDone && ((nowMs / 250) % 2 == 0);
+    uint16_t col = state.timerDone ? (alertPulse ? COL_AMBER : COL_PINK) : (state.swRunning ? COL_CYAN : COL_MUTED);
+    drawArcRing(120, 120, 108, 10, 0, 360, COL_DARK_RING);
+    float pct = state.timerSetMs > 0 ? (float)state.timerLeftMs / (float)state.timerSetMs : 0.0f;
+    if (pct > 0.0f) drawArcRing(120, 120, 108, 10, -90.0f, pct * 360.0f, col);
+
+    drawCenteredText(state.timerDone ? "TIME UP!" : "TIMER", 58, 2, col);
+    uint32_t totalSec = (state.timerLeftMs + 999) / 1000;
+    char tbuf[12];
+    snprintf(tbuf, sizeof(tbuf), "%02lu:%02lu", (unsigned long)(totalSec / 60), (unsigned long)(totalSec % 60));
+    drawCenteredText(tbuf, 100, 4, COL_WHITE);
+    drawCenteredText(state.swRunning ? "Shake: Pause" : "Shake: Start", 162, 1, COL_MUTED);
+  } else {
+    uint16_t col = state.swRunning ? COL_MINT : COL_CYAN;
+    drawArcRing(120, 120, 108, 8, 0, 360, COL_DARK_RING);
+    float secSweep = ((state.swElapsedMs % 60000) / 60000.0f) * 360.0f;
+    drawArcRing(120, 120, 108, 8, -90.0f, secSweep, col);
+
+    drawCenteredText("STOPWATCH", 58, 2, col);
+    uint32_t tenths = (state.swElapsedMs / 100) % 10;
+    uint32_t totalSec = state.swElapsedMs / 1000;
+    char sbuf[16];
+    snprintf(sbuf, sizeof(sbuf), "%02lu:%02lu.%lu", (unsigned long)((totalSec / 60) % 100), (unsigned long)(totalSec % 60), (unsigned long)tenths);
+    drawCenteredText(sbuf, 104, 3, COL_WHITE);
+    drawCenteredText(state.swRunning ? "Shake: Pause" : "Shake: Start", 160, 1, COL_MUTED);
+    drawCenteredText("Hold BOOT: Reset", 178, 1, COL_MUTED);
+  }
+  drawBleBadge(120, 34, state.bleConnected);
+}
+
+void PetUi::renderAlertOverlay(const UiState& state, uint32_t nowMs) {
+  bool flash = state.findWatchFlash && ((nowMs / 200) % 2 == 0);
+  uint16_t borderCol = flash ? COL_AMBER : COL_CYAN;
+  _canvas->drawCircle(120, 120, 116, borderCol);
+  _canvas->drawCircle(120, 120, 113, borderCol);
+
+  _canvas->fillRoundRect(26, 68, 188, 104, 16, COL_BG);
+  _canvas->drawRoundRect(26, 68, 188, 104, 16, borderCol);
+
+  drawCenteredText(state.alertTitle.length() ? state.alertTitle : String("ALERT"), 84, 2, borderCol);
+  String body = state.alertBody;
+  if (body.length() > 18) body = body.substring(0, 18);
+  drawCenteredText(body, 120, 2, COL_WHITE);
+  drawCenteredText("Tap to dismiss", 150, 1, COL_MUTED);
+}
+
 void PetUi::renderSteps(const UiState& state, uint32_t nowMs) {
   _canvas->fillScreen(COL_BG);
 
@@ -400,26 +587,13 @@ void PetUi::renderGallery(UiState& state, uint32_t nowMs) {
 
   // Only decode from LittleFS if the active image path changed or overlay cleared
   if (state.imageDirty || _cachedImgPath != state.currentImagePath || !_cachedImgLoaded) {
-    File f = LittleFS.open(state.currentImagePath, "r");
-    if (f && f.size() == (size_t)(SCREEN_W * SCREEN_H * 2)) {
-      uint16_t* dst = _canvas->getBuffer();
-      constexpr int16_t CHUNK_ROWS = 10;
-      for (int16_t y = 0; y < SCREEN_H; y += CHUNK_ROWS) {
-        size_t bytesNeeded = (size_t)SCREEN_W * CHUNK_ROWS * 2;
-        f.read((uint8_t*)(dst + (size_t)y * SCREEN_W), bytesNeeded);
-      }
-      f.close();
+    if (loadImageToCanvas(state.currentImagePath)) {
       _cachedImgPath = state.currentImagePath;
       _cachedImgLoaded = true;
       state.imageDirty = false;
     } else {
-      size_t badSz = f ? f.size() : 0;
-      bool opened = (bool)f;
-      if (f) f.close();
       _canvas->fillScreen(COL_BG);
-      drawCenteredText("IMAGE ERROR", 98, 2, COL_AMBER);
-      String detail = opened ? (String("SIZE: ") + String((unsigned long)badSz)) : String("FILE MISSING");
-      drawCenteredText(detail, 128, 1, COL_MUTED);
+      drawCenteredText("IMAGE ERROR", 104, 2, COL_AMBER);
       _cachedImgLoaded = false;
       _cachedImgPath = "";
     }

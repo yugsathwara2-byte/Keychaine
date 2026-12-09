@@ -283,10 +283,70 @@ void BleService::processCommand(const String& raw) {
     }
   } else if (cmd.startsWith("CLOCK:")) {
     int c = cmd.substring(6).toInt();
-    _settings->clockStyle = (uint8_t)(constrain(c, 0, 3));
+    _settings->clockStyle = (uint8_t)(constrain(c, 0, 4));
     _ui->clockStyle = _settings->clockStyle;
     _ui->mode = MODE_CLOCK;
     if (onSettingsChanged) onSettingsChanged();
+  } else if (cmd.startsWith("CUSTOM_CLK:")) {
+    // CUSTOM_CLK:layout,color565,ring,12h,date,steps,secs,useBg
+    int lay = 0, ring = 2, i12 = 0, sDate = 1, sStp = 1, sSec = 1, uBg = 0;
+    unsigned int col = 0x07FF;
+    if (sscanf(cmd.substring(11).c_str(), "%d,%u,%d,%d,%d,%d,%d,%d",
+               &lay, &col, &ring, &i12, &sDate, &sStp, &sSec, &uBg) >= 3) {
+      _settings->customClock.layout      = (uint8_t)constrain(lay, 0, 2);
+      _settings->customClock.accent565   = (uint16_t)(col & 0xFFFF);
+      _settings->customClock.ringStyle   = (uint8_t)constrain(ring, 0, 3);
+      _settings->customClock.is12h       = (i12 != 0);
+      _settings->customClock.showDate    = (sDate != 0);
+      _settings->customClock.showSteps   = (sStp != 0);
+      _settings->customClock.showSeconds = (sSec != 0);
+      _settings->customClock.useBgImage  = (uBg != 0);
+      _settings->clockStyle = 4;
+      _ui->customClock = _settings->customClock;
+      _ui->clockStyle  = 4;
+      _ui->mode        = MODE_CLOCK;
+      if (onSettingsChanged) onSettingsChanged();
+    }
+  } else if (cmd.startsWith("SW:")) {
+    String sub = cmd.substring(3);
+    _ui->mode = MODE_STOPWATCH;
+    _ui->timerMode = false;
+    _ui->timerDone = false;
+    if (sub == "START") {
+      _ui->swRunning = true;
+      _ui->swLastTickMs = millis();
+    } else if (sub == "PAUSE") {
+      _ui->swRunning = false;
+    } else if (sub == "RESET") {
+      _ui->swRunning = false;
+      _ui->swElapsedMs = 0;
+    } else if (sub == "TOGGLE") {
+      _ui->swRunning = !_ui->swRunning;
+      _ui->swLastTickMs = millis();
+    }
+  } else if (cmd.startsWith("TIMER:")) {
+    uint32_t secs = (uint32_t)cmd.substring(6).toInt();
+    if (secs >= 5 && secs <= 3600) {
+      _ui->mode = MODE_STOPWATCH;
+      _ui->timerMode = true;
+      _ui->timerDone = false;
+      _ui->timerSetMs = secs * 1000UL;
+      _ui->timerLeftMs = _ui->timerSetMs;
+      _ui->swRunning = true;
+      _ui->swLastTickMs = millis();
+    }
+  } else if (cmd.startsWith("ALERT:")) {
+    String payload = cmd.substring(6);
+    int bar = payload.indexOf('|');
+    _ui->alertTitle = (bar >= 0) ? payload.substring(0, bar) : String("ALERT");
+    _ui->alertBody  = (bar >= 0) ? payload.substring(bar + 1) : payload;
+    _ui->findWatchFlash = false;
+    _ui->alertUntilMs = millis() + 6000;
+  } else if (cmd == "FIND_WATCH") {
+    _ui->alertTitle = "FIND WATCH";
+    _ui->alertBody  = "I am here!";
+    _ui->findWatchFlash = true;
+    _ui->alertUntilMs = millis() + 8000;
   } else if (cmd.startsWith("MOOD:")) {
     int v = cmd.substring(5).toInt();
     _ui->mode = MODE_PET;
@@ -412,6 +472,16 @@ String BleService::buildStatusJson() {
   String json = "{";
   json += "\"mode\":" + String((int)_ui->mode) + ",";
   json += "\"clock\":" + String((int)_ui->clockStyle) + ",";
+  json += "\"swRun\":" + String(_ui->swRunning ? 1 : 0) + ",";
+  json += "\"tMode\":" + String(_ui->timerMode ? 1 : 0) + ",";
+  json += "\"cclk\":\"" + String(_settings->customClock.layout) + ","
+        + String(_settings->customClock.accent565) + ","
+        + String(_settings->customClock.ringStyle) + ","
+        + String(_settings->customClock.is12h ? 1 : 0) + ","
+        + String(_settings->customClock.showDate ? 1 : 0) + ","
+        + String(_settings->customClock.showSteps ? 1 : 0) + ","
+        + String(_settings->customClock.showSeconds ? 1 : 0) + ","
+        + String(_settings->customClock.useBgImage ? 1 : 0) + "\",";
   json += "\"steps\":" + String(_ui->steps) + ",";
   json += "\"goal\":" + String(_settings->stepGoal) + ",";
   json += "\"gIdx\":" + String(_ui->galleryIndex) + ",";

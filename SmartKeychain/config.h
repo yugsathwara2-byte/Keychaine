@@ -58,12 +58,24 @@ constexpr uint8_t  DEFAULT_MOT_THRESHOLD = 18;     // ~36 mg wake sensitivity (1
 constexpr uint32_t DEFAULT_STEP_GOAL     = 5000;
 
 // ============================================================
-// UI Operating Modes
+// UI Operating Modes (Smartwatch First!)
 // ============================================================
 enum KeychainMode : uint8_t {
-  MODE_PET = 0,
-  MODE_CLOCK,
+  MODE_CLOCK = 0,
   MODE_STEPS,
+  MODE_STOPWATCH,
+  MODE_PET,
   MODE_GALLERY,
   MODE_COUNT
+};
+
+struct CustomClockConfig {
+  uint8_t  layout      = 0;      // 0=Digital, 1=Analog, 2=Hybrid
+  uint8_t  ringStyle   = 2;      // 0=None, 1=Ticks, 2=Second Arc, 3=Neon Double
+  uint16_t accent565   = 0x07FF; // RGB565 accent color
+  bool     is12h       = false;  // 12-hour AM/PM vs 24-hour
+  bool     showDate    = true;
+  bool     showSteps   = true;
+  bool     showSeconds = true;
+  bool     useBgImage  = false;  // Overlay clock on current Gallery image
 };

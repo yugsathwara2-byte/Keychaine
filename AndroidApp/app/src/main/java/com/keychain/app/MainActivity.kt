@@ -14,6 +14,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -39,11 +41,15 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 class MainActivity : ComponentActivity() {
     private lateinit var ble: BleManager
@@ -162,16 +168,16 @@ fun KeychainScreen(ble: BleManager) {
         },
         bottomBar = {
             NavigationBar(containerColor = Color(0xFF131A26)) {
-                NavigationBarItem(selected = tab == 0, onClick = { tab = 0 }, icon = { Icon(Icons.Default.Face, null) }, label = { Text("Pet") })
+                NavigationBarItem(selected = tab == 0, onClick = { tab = 0 }, icon = { Icon(Icons.Default.Watch, null) }, label = { Text("Watch") })
                 NavigationBarItem(selected = tab == 1, onClick = { tab = 1 }, icon = { Icon(Icons.Default.Schedule, null) }, label = { Text("Clocks") })
-                NavigationBarItem(selected = tab == 2, onClick = { tab = 2 }, icon = { Icon(Icons.Default.PhotoLibrary, null) }, label = { Text("Images") })
+                NavigationBarItem(selected = tab == 2, onClick = { tab = 2 }, icon = { Icon(Icons.Default.PhotoLibrary, null) }, label = { Text("Photos") })
                 NavigationBarItem(selected = tab == 3, onClick = { tab = 3 }, icon = { Icon(Icons.Default.DirectionsWalk, null) }, label = { Text("Steps") })
             }
         }
     ) { pad ->
         Box(modifier = Modifier.padding(pad).fillMaxSize().padding(14.dp)) {
             when (tab) {
-                0 -> PetControlTab(ble, status)
+                0 -> WatchToolsTab(ble, status)
                 1 -> ClockGalleryTab(ble, status)
                 2 -> ImageGalleryTab(ble, status, uploadProgress)
                 3 -> StepsTab(ble, status)
@@ -180,25 +186,139 @@ fun KeychainScreen(ble: BleManager) {
     }
 }
 
+private fun colorToRgb565(c: Color): Int {
+    val r = (c.red * 255f).toInt().coerceIn(0, 255)
+    val g = (c.green * 255f).toInt().coerceIn(0, 255)
+    val b = (c.blue * 255f).toInt().coerceIn(0, 255)
+    return ((r and 0xF8) shl 8) or ((g and 0xFC) shl 3) or (b shr 3)
+}
+
+private fun rgb565ToColor(c565: Int): Color {
+    val r = ((c565 shr 11) and 0x1F) * 255 / 31
+    val g = ((c565 shr 5) and 0x3F) * 255 / 63
+    val b = (c565 and 0x1F) * 255 / 31
+    return Color(r, g, b)
+}
+
 @Composable
-fun PetControlTab(ble: BleManager, status: KeychainStatus) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+private fun DesignerToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Text(label, fontSize = 13.sp, color = Color.White)
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+@Composable
+fun WatchToolsTab(ble: BleManager, status: KeychainStatus) {
+    var alertTitle by remember { mutableStateOf("Reminder") }
+    var alertBody by remember { mutableStateOf("Check phone!") }
+
+    Column(
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
         Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131A26))) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("SCREEN MODE", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF8B9BB4))
-                val modes = listOf("Pet", "Clock", "Steps", "Gallery")
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("SMARTWATCH MODE", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF8B9BB4))
+                val modes = listOf("Clock", "Steps", "Timer", "Pet", "Photos")
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     modes.forEachIndexed { i, title ->
                         val active = status.mode == i
                         Button(
                             onClick = { ble.sendCommand("MODE:$i") },
                             modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(4.dp),
+                            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 6.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = if (active) Color(0xFF22D3EE) else Color(0xFF1C2638),
                                 contentColor = if (active) Color(0xFF041016) else Color.White
                             )
-                        ) { Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+                        ) { Text(title, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) }
+                    }
+                }
+            }
+        }
+
+        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131A26))) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("STOPWATCH & TIMER", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF8B9BB4))
+                    Text(
+                        text = (if (status.timerMode) "TIMER" else "STOPWATCH") + if (status.swRunning) " • RUNNING" else " • PAUSED",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (status.swRunning) Color(0xFF34D399) else Color(0xFF8B9BB4)
+                    )
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { ble.sendCommand("SW:TOGGLE") },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (status.swRunning) Color(0xFF2D2212) else Color(0xFF112E24),
+                            contentColor = if (status.swRunning) Color(0xFFFBBF24) else Color(0xFF34D399)
+                        )
+                    ) { Text(if (status.swRunning) "Pause" else "Start") }
+                    Button(
+                        onClick = { ble.sendCommand("SW:RESET") },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1C2638), contentColor = Color.White)
+                    ) { Text("Reset") }
+                    Button(
+                        onClick = { ble.sendCommand("MODE:2") },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF172838), contentColor = Color(0xFF22D3EE))
+                    ) { Text("Show") }
+                }
+                Text("QUICK COUNTDOWN PRESETS", fontSize = 11.sp, color = Color(0xFF8B9BB4))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(60 to "1m", 180 to "3m", 300 to "5m", 600 to "10m").forEach { (secs, label) ->
+                        OutlinedButton(
+                            onClick = { ble.sendCommand("TIMER:$secs") },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(4.dp)
+                        ) { Text(label, fontSize = 12.sp) }
+                    }
+                }
+            }
+        }
+
+        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131A26))) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("WATCH ALERT & FIND WATCH", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF8B9BB4))
+                OutlinedTextField(
+                    value = alertTitle,
+                    onValueChange = { alertTitle = it.take(18) },
+                    label = { Text("Alert Title") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = alertBody,
+                    onValueChange = { alertBody = it.take(36) },
+                    label = { Text("Message") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            val t = alertTitle.replace("|", " ").ifBlank { "Alert" }
+                            val b = alertBody.replace("|", " ").ifBlank { "Ping!" }
+                            ble.sendCommand("ALERT:$t|$b")
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.Notifications, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Send Alert")
+                    }
+                    Button(
+                        onClick = { ble.sendCommand("FIND_WATCH") },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF31162A), contentColor = Color(0xFFF472B6))
+                    ) {
+                        Icon(Icons.Default.Search, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Find Watch")
                     }
                 }
             }
@@ -232,51 +352,202 @@ fun ClockGalleryTab(ble: BleManager, status: KeychainStatus) {
         Triple(0, "Cyber Ring", "60-tick bezel + sweeping cyan arc + digital HH:MM"),
         Triple(1, "Classic Analog", "Minimalist watch hands + 12 hour markers"),
         Triple(2, "Minimal Bold", "Oversized stacked HH / MM + mint progress ring"),
-        Triple(3, "Retro Neon", "Magenta/violet double ring + neon cyan digits")
+        Triple(3, "Retro Neon", "Magenta/violet double ring + neon cyan digits"),
+        Triple(4, "Custom Watch Face", "Your custom layout, colors, rings & photo wallpaper")
     )
 
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val swatches = listOf(
+        Color(0xFF22D3EE),
+        Color(0xFF34D399),
+        Color(0xFFF472B6),
+        Color(0xFFFBBF24),
+        Color(0xFFA78BFA),
+        Color(0xFFFB7185),
+        Color(0xFFFFFFFF),
+        Color(0xFF60A5FA)
+    )
+
+    var layout by remember(status.customClock) { mutableIntStateOf(status.customClock.layout) }
+    var ringStyle by remember(status.customClock) { mutableIntStateOf(status.customClock.ringStyle) }
+    var accentColor by remember(status.customClock) { mutableStateOf(rgb565ToColor(status.customClock.color565)) }
+    var is12h by remember(status.customClock) { mutableStateOf(status.customClock.is12h) }
+    var showDate by remember(status.customClock) { mutableStateOf(status.customClock.showDate) }
+    var showSteps by remember(status.customClock) { mutableStateOf(status.customClock.showSteps) }
+    var showSeconds by remember(status.customClock) { mutableStateOf(status.customClock.showSeconds) }
+    var useBgImage by remember(status.customClock) { mutableStateOf(status.customClock.useBgImage) }
+
+    Column(
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("CLOCK FACE GALLERY", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF8B9BB4))
+            Text("WATCH FACE GALLERY", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF8B9BB4))
             OutlinedButton(onClick = { ble.syncClock() }) {
                 Icon(Icons.Default.Sync, null, Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Sync Time Now")
+                Text("Sync Time")
             }
         }
 
         styles.forEach { (id, name, desc) ->
-            val selected = status.clockStyle == id && status.mode == 1
+            val selected = status.clockStyle == id && status.mode == 0
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { ble.sendCommand("CLOCK:$id") }
                     .border(if (selected) 2.dp else 1.dp, if (selected) Color(0xFF22D3EE) else Color(0xFF233046), RoundedCornerShape(14.dp)),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF131A26))
+                colors = CardDefaults.cardColors(containerColor = if (selected) Color(0xFF122638) else Color(0xFF131A26))
             ) {
-                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    // Mini circular watch preview
-                    Canvas(Modifier.size(56.dp)) {
+                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Canvas(Modifier.size(46.dp)) {
                         val c = when (id) {
                             1 -> Color.White
                             2 -> Color(0xFF34D399)
                             3 -> Color(0xFFF472B6)
+                            4 -> accentColor
                             else -> Color(0xFF22D3EE)
                         }
                         drawCircle(Color.Black)
-                        drawCircle(c, style = Stroke(width = 6f))
-                        if (id == 1) {
-                            drawLine(Color.White, center, Offset(center.x, center.y - 18f), strokeWidth = 4f)
-                            drawLine(Color(0xFF22D3EE), center, Offset(center.x + 20f, center.y), strokeWidth = 3f)
+                        drawCircle(c, style = Stroke(width = 5f))
+                        if (id == 1 || (id == 4 && layout != 0)) {
+                            drawLine(Color.White, center, Offset(center.x, center.y - 14f), strokeWidth = 3.5f)
+                            drawLine(c, center, Offset(center.x + 15f, center.y), strokeWidth = 2.5f)
                         }
                     }
                     Column(Modifier.weight(1f)) {
-                        Text(name, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color.White)
-                        Text(desc, fontSize = 12.sp, color = Color(0xFF8B9BB4))
+                        Text(name, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color.White)
+                        Text(desc, fontSize = 11.sp, color = Color(0xFF8B9BB4))
                     }
                     if (selected) {
                         Text("ACTIVE", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF22D3EE))
                     }
+                }
+            }
+        }
+
+        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131A26))) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("CUSTOM CLOCK DESIGNER", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF22D3EE))
+
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Box(
+                        modifier = Modifier
+                            .size(156.dp)
+                            .clip(CircleShape)
+                            .background(if (useBgImage) Color(0xFF192436) else Color.Black)
+                            .border(2.dp, accentColor.copy(alpha = 0.7f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Canvas(Modifier.fillMaxSize()) {
+                            val cx = size.width / 2f
+                            val cy = size.height / 2f
+                            val rad = size.minDimension / 2f - 8f
+                            when (ringStyle) {
+                                1 -> for (m in 0 until 60) {
+                                    val ang = (m * 6.0 - 90.0) * PI / 180.0
+                                    val inner = if (m % 5 == 0) rad - 10f else rad - 5f
+                                    drawLine(
+                                        color = if (m % 5 == 0) accentColor else Color(0xFF475569),
+                                        start = Offset((cx + cos(ang) * inner).toFloat(), (cy + sin(ang) * inner).toFloat()),
+                                        end = Offset((cx + cos(ang) * rad).toFloat(), (cy + sin(ang) * rad).toFloat()),
+                                        strokeWidth = if (m % 5 == 0) 3f else 1.5f
+                                    )
+                                }
+                                2 -> {
+                                    drawCircle(Color(0xFF1E293B), radius = rad, style = Stroke(width = 7f))
+                                    drawArc(accentColor, startAngle = -90f, sweepAngle = 215f, useCenter = false, style = Stroke(width = 7f))
+                                }
+                                3 -> {
+                                    drawCircle(accentColor, radius = rad, style = Stroke(width = 3f))
+                                    drawCircle(Color(0xFFF472B6), radius = rad - 7f, style = Stroke(width = 2f))
+                                }
+                            }
+                            if (layout == 1 || layout == 2) {
+                                drawLine(Color.White, Offset(cx, cy), Offset(cx - rad * 0.42f, cy - rad * 0.25f), strokeWidth = 5f)
+                                drawLine(accentColor, Offset(cx, cy), Offset(cx + rad * 0.56f, cy - rad * 0.45f), strokeWidth = 3.5f)
+                                if (showSeconds) {
+                                    drawLine(Color(0xFFFB7185), Offset(cx, cy), Offset(cx, cy + rad * 0.65f), strokeWidth = 2f)
+                                }
+                                drawCircle(accentColor, radius = 5f, center = Offset(cx, cy))
+                            }
+                        }
+                        if (layout == 0 || layout == 2) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                if (showDate) Text("WED 09", fontSize = 9.sp, color = Color(0xFFCBD5E1))
+                                Text(
+                                    text = if (is12h) "10:09 AM" else "10:09",
+                                    fontSize = if (layout == 0) 24.sp else 15.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (layout == 0) accentColor else Color.White,
+                                    textAlign = TextAlign.Center
+                                )
+                                if (showSeconds && layout == 0) Text(":42", fontSize = 11.sp, color = Color(0xFF94A3B8))
+                                if (showSteps) Text("${status.steps} STEPS", fontSize = 9.sp, color = Color(0xFF34D399))
+                            }
+                        }
+                    }
+                }
+
+                Text("LAYOUT", fontSize = 11.sp, color = Color(0xFF8B9BB4))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(0 to "Digital", 1 to "Analog", 2 to "Hybrid").forEach { (id, label) ->
+                        Button(
+                            onClick = { layout = id },
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (layout == id) Color(0xFF22D3EE) else Color(0xFF1C2638),
+                                contentColor = if (layout == id) Color(0xFF041016) else Color.White
+                            )
+                        ) { Text(label, fontSize = 12.sp) }
+                    }
+                }
+
+                Text("RING STYLE", fontSize = 11.sp, color = Color(0xFF8B9BB4))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(0 to "None", 1 to "Ticks", 2 to "Arc", 3 to "Neon").forEach { (id, label) ->
+                        Button(
+                            onClick = { ringStyle = id },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(4.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (ringStyle == id) Color(0xFF22D3EE) else Color(0xFF1C2638),
+                                contentColor = if (ringStyle == id) Color(0xFF041016) else Color.White
+                            )
+                        ) { Text(label, fontSize = 11.sp) }
+                    }
+                }
+
+                Text("ACCENT COLOR", fontSize = 11.sp, color = Color(0xFF8B9BB4))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    swatches.forEach { swatch ->
+                        val picked = colorToRgb565(swatch) == colorToRgb565(accentColor)
+                        Box(
+                            Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(swatch)
+                                .border(if (picked) 3.dp else 1.dp, if (picked) Color.White else Color(0xFF334155), CircleShape)
+                                .clickable { accentColor = swatch }
+                        )
+                    }
+                }
+
+                DesignerToggleRow("12-Hour Format (AM/PM)", is12h) { is12h = it }
+                DesignerToggleRow("Show Date", showDate) { showDate = it }
+                DesignerToggleRow("Show Steps", showSteps) { showSteps = it }
+                DesignerToggleRow("Show Seconds", showSeconds) { showSeconds = it }
+                DesignerToggleRow("Photo Wallpaper Background", useBgImage) { useBgImage = it }
+
+                Button(
+                    onClick = {
+                        val c565 = colorToRgb565(accentColor)
+                        val cmd = "CUSTOM_CLK:$layout,$c565,$ringStyle,${if (is12h) 1 else 0},${if (showDate) 1 else 0},${if (showSteps) 1 else 0},${if (showSeconds) 1 else 0},${if (useBgImage) 1 else 0}"
+                        ble.sendCommand(cmd)
+                        ble.sendCommand("CLOCK:4")
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Apply Custom Watch Face", fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -387,7 +658,7 @@ fun ImageGalleryTab(ble: BleManager, status: KeychainStatus, uploadProgress: Flo
             item { Text("No images saved on keychain yet.", color = Color(0xFF8B9BB4), fontSize = 13.sp) }
         } else {
             itemsIndexed(status.images) { idx, name ->
-                val active = status.mode == 3 && status.galleryIdx == idx
+                val active = status.mode == 4 && status.galleryIdx == idx
                 Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131A26))) {
                     Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(name, color = Color.White, fontWeight = if (active) FontWeight.Bold else FontWeight.Normal, modifier = Modifier.weight(1f))

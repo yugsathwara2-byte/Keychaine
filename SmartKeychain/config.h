@@ -58,13 +58,13 @@ constexpr uint8_t  DEFAULT_MOT_THRESHOLD = 18;     // ~36 mg wake sensitivity (1
 constexpr uint32_t DEFAULT_STEP_GOAL     = 5000;
 
 // ============================================================
-// UI Operating Modes (Smartwatch First!)
+// UI Operating Modes (Desk Bot / Keychain First!)
 // ============================================================
 enum KeychainMode : uint8_t {
-  MODE_CLOCK = 0,
+  MODE_PET = 0,
+  MODE_CLOCK,
   MODE_STEPS,
   MODE_STOPWATCH,
-  MODE_PET,
   MODE_GALLERY,
   MODE_COUNT
 };

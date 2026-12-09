@@ -129,7 +129,7 @@ fun KeychainScreen(ble: BleManager) {
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column {
-                    Text("Smart Keychain", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Text("Desk Bot Keychain", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
                     Text(
                         when (connState) {
                             BleConnState.CONNECTED -> "Connected • BLE Active (Internet Kept)"
@@ -168,7 +168,7 @@ fun KeychainScreen(ble: BleManager) {
         },
         bottomBar = {
             NavigationBar(containerColor = Color(0xFF131A26)) {
-                NavigationBarItem(selected = tab == 0, onClick = { tab = 0 }, icon = { Icon(Icons.Default.Watch, null) }, label = { Text("Watch") })
+                NavigationBarItem(selected = tab == 0, onClick = { tab = 0 }, icon = { Icon(Icons.Default.Face, null) }, label = { Text("Desk Bot") })
                 NavigationBarItem(selected = tab == 1, onClick = { tab = 1 }, icon = { Icon(Icons.Default.Schedule, null) }, label = { Text("Clocks") })
                 NavigationBarItem(selected = tab == 2, onClick = { tab = 2 }, icon = { Icon(Icons.Default.PhotoLibrary, null) }, label = { Text("Photos") })
                 NavigationBarItem(selected = tab == 3, onClick = { tab = 3 }, icon = { Icon(Icons.Default.DirectionsWalk, null) }, label = { Text("Steps") })
@@ -177,7 +177,7 @@ fun KeychainScreen(ble: BleManager) {
     ) { pad ->
         Box(modifier = Modifier.padding(pad).fillMaxSize().padding(14.dp)) {
             when (tab) {
-                0 -> WatchToolsTab(ble, status)
+                0 -> DeskBotTab(ble, status)
                 1 -> ClockGalleryTab(ble, status)
                 2 -> ImageGalleryTab(ble, status, uploadProgress)
                 3 -> StepsTab(ble, status)
@@ -209,9 +209,9 @@ private fun DesignerToggleRow(label: String, checked: Boolean, onChange: (Boolea
 }
 
 @Composable
-fun WatchToolsTab(ble: BleManager, status: KeychainStatus) {
+fun DeskBotTab(ble: BleManager, status: KeychainStatus) {
     var alertTitle by remember { mutableStateOf("Reminder") }
-    var alertBody by remember { mutableStateOf("Check phone!") }
+    var alertBody by remember { mutableStateOf("Hey!") }
 
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
@@ -219,8 +219,8 @@ fun WatchToolsTab(ble: BleManager, status: KeychainStatus) {
     ) {
         Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131A26))) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("SMARTWATCH MODE", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF8B9BB4))
-                val modes = listOf("Clock", "Steps", "Timer", "Pet", "Photos")
+                Text("DESK BOT / KEYCHAIN MODE", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF8B9BB4))
+                val modes = listOf("Bot", "Clock", "Steps", "Timer", "Photos")
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     modes.forEachIndexed { i, title ->
                         val active = status.mode == i
@@ -233,6 +233,26 @@ fun WatchToolsTab(ble: BleManager, status: KeychainStatus) {
                                 contentColor = if (active) Color(0xFF041016) else Color.White
                             )
                         ) { Text(title, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) }
+                    }
+                }
+            }
+        }
+
+        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131A26))) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("PET REACTIONS", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF8B9BB4))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val moods = listOf(1 to "Happy", 4 to "Love", 2 to "Dizzy", 3 to "Sleepy")
+                    moods.forEach { (id, label) ->
+                        Button(
+                            onClick = { ble.sendCommand("MOOD:$id") },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(4.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFF31162A),
+                                contentColor = Color(0xFFF472B6)
+                            )
+                        ) { Text(label, fontSize = 12.sp) }
                     }
                 }
             }
@@ -264,7 +284,7 @@ fun WatchToolsTab(ble: BleManager, status: KeychainStatus) {
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1C2638), contentColor = Color.White)
                     ) { Text("Reset") }
                     Button(
-                        onClick = { ble.sendCommand("MODE:2") },
+                        onClick = { ble.sendCommand("MODE:3") },
                         modifier = Modifier.weight(1f),
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF172838), contentColor = Color(0xFF22D3EE))
                     ) { Text("Show") }
@@ -284,7 +304,7 @@ fun WatchToolsTab(ble: BleManager, status: KeychainStatus) {
 
         Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131A26))) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("WATCH ALERT & FIND WATCH", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF8B9BB4))
+                Text("DESK BOT ALERT & FIND BOT", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF8B9BB4))
                 OutlinedTextField(
                     value = alertTitle,
                     onValueChange = { alertTitle = it.take(18) },
@@ -318,27 +338,7 @@ fun WatchToolsTab(ble: BleManager, status: KeychainStatus) {
                     ) {
                         Icon(Icons.Default.Search, null, Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Find Watch")
-                    }
-                }
-            }
-        }
-
-        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131A26))) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("PET REACTIONS", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF8B9BB4))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val moods = listOf(1 to "Happy", 4 to "Love", 2 to "Dizzy", 3 to "Sleepy")
-                    moods.forEach { (id, label) ->
-                        Button(
-                            onClick = { ble.sendCommand("MOOD:$id") },
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(4.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFF31162A),
-                                contentColor = Color(0xFFF472B6)
-                            )
-                        ) { Text(label, fontSize = 12.sp) }
+                        Text("Find Bot")
                     }
                 }
             }
@@ -390,7 +390,7 @@ fun ClockGalleryTab(ble: BleManager, status: KeychainStatus) {
         }
 
         styles.forEach { (id, name, desc) ->
-            val selected = status.clockStyle == id && status.mode == 0
+            val selected = status.clockStyle == id && status.mode == 1
             Card(
                 modifier = Modifier
                     .fillMaxWidth()

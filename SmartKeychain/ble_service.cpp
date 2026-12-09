@@ -270,6 +270,7 @@ void BleService::processCommand(const String& raw) {
       struct timeval tv = { .tv_sec = ep, .tv_usec = 0 };
       settimeofday(&tv, nullptr);
       _ui->timeSynced = true;
+      if (onSettingsChanged) onSettingsChanged();
     }
   } else if (cmd.startsWith("MODE:")) {
     int m = cmd.substring(5).toInt();
@@ -343,7 +344,7 @@ void BleService::processCommand(const String& raw) {
     _ui->findWatchFlash = false;
     _ui->alertUntilMs = millis() + 6000;
   } else if (cmd == "FIND_WATCH") {
-    _ui->alertTitle = "FIND WATCH";
+    _ui->alertTitle = "DESK BOT";
     _ui->alertBody  = "I am here!";
     _ui->findWatchFlash = true;
     _ui->alertUntilMs = millis() + 8000;

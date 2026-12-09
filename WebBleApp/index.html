@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="theme-color" content="#0b0f17">
 <link rel="manifest" href="manifest.json">
-<title>Smart Keychain BLE</title>
+<title>Desk Bot Keychain BLE</title>
 <style>
   :root{--bg:#0b0f17;--card:#131a26;--border:#233046;--txt:#e8eef8;--mut:#8b9bb4;--acc:#22d3ee;--pink:#f472b6;--mint:#34d399}
   *{box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
@@ -44,22 +44,31 @@
 <body>
   <div class="top">
     <div>
-      <h1>Smart Keychain</h1>
+      <h1>Desk Bot Keychain</h1>
       <div class="sub" id="connSub">Disconnected (Bluetooth LE)</div>
     </div>
     <button class="active" id="connBtn" onclick="toggleBle()">Connect BLE</button>
   </div>
 
-  <!-- TAB 0: WATCH & TOOLS -->
+  <!-- TAB 0: DESK BOT & TOOLS -->
   <div id="tab0">
     <div class="card">
-      <h2>Smartwatch Mode</h2>
+      <h2>Desk Bot / Keychain Mode</h2>
       <div class="grid5" id="modeBtns">
-        <button data-m="0" onclick="sendCmd('MODE:0')">Clock</button>
-        <button data-m="1" onclick="sendCmd('MODE:1')">Steps</button>
-        <button data-m="2" onclick="sendCmd('MODE:2')">Timer</button>
-        <button data-m="3" onclick="sendCmd('MODE:3')">Pet</button>
+        <button data-m="0" onclick="sendCmd('MODE:0')">Bot</button>
+        <button data-m="1" onclick="sendCmd('MODE:1')">Clock</button>
+        <button data-m="2" onclick="sendCmd('MODE:2')">Steps</button>
+        <button data-m="3" onclick="sendCmd('MODE:3')">Timer</button>
         <button data-m="4" onclick="sendCmd('MODE:4')">Photos</button>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Pet Reactions</h2>
+      <div class="grid4">
+        <button class="pink" onclick="sendCmd('MOOD:1')">Happy</button>
+        <button class="pink" onclick="sendCmd('MOOD:4')">Love</button>
+        <button class="pink" onclick="sendCmd('MOOD:2')">Dizzy</button>
+        <button class="pink" onclick="sendCmd('MOOD:3')">Sleepy</button>
       </div>
     </div>
     <div class="card">
@@ -70,7 +79,7 @@
       <div class="grid3" style="margin-bottom:8px">
         <button class="mint" id="swToggleBtn" onclick="sendCmd('SW:TOGGLE')">Start / Pause</button>
         <button onclick="sendCmd('SW:RESET')">Reset</button>
-        <button onclick="sendCmd('MODE:2')">Show</button>
+        <button onclick="sendCmd('MODE:3')">Show</button>
       </div>
       <div class="grid4">
         <button onclick="sendCmd('TIMER:60')">1m</button>
@@ -80,23 +89,14 @@
       </div>
     </div>
     <div class="card">
-      <h2>Watch Alert &amp; Find Watch</h2>
+      <h2>Desk Bot Alert &amp; Find Bot</h2>
       <div class="grid2" style="margin-bottom:8px">
         <input type="text" id="alTitle" value="Reminder" placeholder="Title" maxlength="18">
-        <input type="text" id="alBody" value="Check phone!" placeholder="Message" maxlength="36">
+        <input type="text" id="alBody" value="Hey!" placeholder="Message" maxlength="36">
       </div>
       <div class="grid2">
         <button class="active" onclick="sendAlert()">Send Alert</button>
-        <button class="pink" onclick="sendCmd('FIND_WATCH')">Find Watch</button>
-      </div>
-    </div>
-    <div class="card">
-      <h2>Pet Reactions</h2>
-      <div class="grid4">
-        <button class="pink" onclick="sendCmd('MOOD:1')">Happy</button>
-        <button class="pink" onclick="sendCmd('MOOD:4')">Love</button>
-        <button class="pink" onclick="sendCmd('MOOD:2')">Dizzy</button>
-        <button class="pink" onclick="sendCmd('MOOD:3')">Sleepy</button>
+        <button class="pink" onclick="sendCmd('FIND_WATCH')">Find Bot</button>
       </div>
     </div>
   </div>
@@ -210,7 +210,7 @@
   </div>
 
   <div class="tabs">
-    <button class="active" onclick="showTab(0,this)">Watch</button>
+    <button class="active" onclick="showTab(0,this)">Bot</button>
     <button onclick="showTab(1,this)">Clocks</button>
     <button onclick="showTab(2,this)">Photos</button>
     <button onclick="showTab(3,this)">Steps</button>
@@ -291,7 +291,7 @@ function applyStatus(txt){
   try{
     const d = JSON.parse(txt);
     document.querySelectorAll('#modeBtns button').forEach(b=>b.classList.toggle('active', Number(b.dataset.m)===d.mode));
-    document.querySelectorAll('.clock-card').forEach(c=>c.classList.toggle('sel', Number(c.dataset.c)===d.clock && d.mode===0));
+    document.querySelectorAll('.clock-card').forEach(c=>c.classList.toggle('sel', Number(c.dataset.c)===d.clock && d.mode===1));
     document.getElementById('swState').textContent = (d.tMode ? 'TIMER' : 'STOPWATCH') + (d.swRun ? ' • RUNNING' : ' • PAUSED');
     if (d.cclk) {
       const p = d.cclk.split(',');

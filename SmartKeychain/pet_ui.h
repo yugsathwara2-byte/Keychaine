@@ -15,7 +15,7 @@ enum PetMood : uint8_t {
 };
 
 struct UiState {
-  KeychainMode mode = MODE_CLOCK;
+  KeychainMode mode = MODE_PET;
   uint32_t steps = 0;
   uint32_t stepGoal = DEFAULT_STEP_GOAL;
   bool timeSynced = false;

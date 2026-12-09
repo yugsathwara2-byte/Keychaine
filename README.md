@@ -1,15 +1,15 @@
-# SmartWatch Keychain (14-Pin XIAO ESP32-S3 + GC9A01 + MPU-6050)
+# Desk Bot Keychain (14-Pin XIAO ESP32-S3 + GC9A01 + MPU-6050)
 
-A compact **round-screen Smartwatch** over **Bluetooth Low Energy (BLE)** so your Android phone stays connected to its normal Wi-Fi / 4G / 5G internet while controlling your watch!
+A pocket **Desk Bot / Keychain companion** over **Bluetooth Low Energy (BLE)** so your Android phone stays connected to its normal Wi-Fi / 4G / 5G internet while controlling your Desk Bot!
 
 ### Features
-1. **Smartwatch Clock Face Gallery + Custom Clock Designer** — Switch between **Cyber Ring**, **Classic Analog**, **Minimal Bold**, **Retro Neon**, and your **Custom Watch Face** (custom Digital / Analog / Hybrid layout, accent color, bezel ring style, 12h/24h, Date/Steps/Seconds toggles, and optional **Photo Wallpaper** background).
-2. **Stopwatch & Countdown Timer** — Built-in stopwatch and quick countdown timers (`1m`, `3m`, `5m`, `10m`) controllable from both the watch (`BOOT` / shake) and the Android app.
-3. **Watch Alerts & Find Watch** — Push custom notification banners from your phone or flash the watch screen (`Find Watch`).
-4. **Fitness Step Counter** — Real-time MPU-6050 pedometer with circular daily goal ring, distance (km), calories, and milestone celebrations.
-5. **Mochi-style Animated Pet** — Tilt-tracking eyes, natural blinking, dizzy/happy/love/sleepy reactions.
-6. **Custom Round Photo Gallery** — Upload multiple 240×240 images over BLE directly from the Android app (crop/zoom/pan), switch between them, set one as your custom watch background, or delete them.
-7. **Deep Sleep + Motion Wake** — Enters deep sleep after 35s of stillness when disconnected; wakes instantly when picked up via MPU-6050 hardware `INT` (`D3` / `GPIO4`).
+1. **Mochi-style Desk Bot Pet** — Tilt-tracking eyes, natural blinking, dizzy/happy/love/sleepy reactions (boots directly into Desk Bot mode or resumes your last screen).
+2. **Desk Clock Gallery + Custom Clock Designer** — Switch between **Cyber Ring**, **Classic Analog**, **Minimal Bold**, **Retro Neon**, and your **Custom Clock Face** (Digital / Analog / Hybrid layout, accent color, bezel ring style, 12h/24h, Date/Steps/Seconds toggles, and optional **Photo Wallpaper** background). Time persists across deep sleep (hardware RTC) and reboots (NVS flash checkpoints).
+3. **Stopwatch & Countdown Timer** — Built-in stopwatch and quick countdown timers (`1m`, `3m`, `5m`, `10m`) controllable from both the keychain (`BOOT` / shake) and the Android app.
+4. **Alerts & Find Bot** — Push custom reminder/alert banners from your phone or flash the screen (`Find Bot`).
+5. **Fitness Step Counter** — Real-time MPU-6050 pedometer with circular daily goal ring, distance (km), calories, and milestone celebrations.
+6. **Custom Round Photo Gallery** — Upload multiple 240×240 images over BLE directly from the Android app (crop/zoom/pan), switch between them, set one as your custom clock background, or delete them.
+7. **Deep Sleep + Motion Wake** — Enters deep sleep after 35s of stillness when disconnected (while keeping the internal RTC clock running); wakes instantly when picked up via MPU-6050 hardware `INT` (`D3` / `GPIO4`).
 
 ---
 
@@ -64,10 +64,10 @@ See [wiring_diagram.png](wiring_diagram.png) and [perfboard_layout.png](perfboar
 ---
 
 ## 4. Physical & Motion Controls
-- **Double-tap (knock twice on case)** *(or short-press `BOOT`)*: Dismiss active alert / timer alarm, or cycle **Clock → Steps → Timer/Stopwatch → Pet → Photos**.
+- **Double-tap (knock twice on case)** *(or short-press `BOOT`)*: Dismiss active alert / timer alarm, or cycle **Desk Bot → Clock → Steps → Timer/Stopwatch → Photos**.
 - **Shake**:
-  - In **Clock** mode: Cycle through all **5 Watch Faces** (including your Custom Watch Face).
+  - In **Desk Bot** mode: Dizzy reaction.
+  - In **Clock** mode: Cycle through all **5 Clock Faces** (including your Custom Clock Face).
   - In **Timer / Stopwatch** mode: Start / Pause stopwatch or timer.
-  - In **Pet** mode: Dizzy reaction.
   - In **Photos** mode: Next uploaded image.
-- **Long-press `BOOT` (~1.1s)**: Cycle Watch Face (in Clock mode), Reset Stopwatch/Timer (in Timer mode), or show Bluetooth status.
+- **Long-press `BOOT` (~1.1s)**: Cycle Clock Face (in Clock mode), Reset Stopwatch/Timer (in Timer mode), or show Bluetooth status.

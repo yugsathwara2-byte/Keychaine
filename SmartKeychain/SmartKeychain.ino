@@ -12,7 +12,7 @@
 // RTC Memory (preserved across ESP32-S3 deep sleep)
 // ============================================================
 RTC_DATA_ATTR uint32_t rtcSteps       = 0;
-RTC_DATA_ATTR uint8_t  rtcMode        = MODE_CLOCK;
+RTC_DATA_ATTR uint8_t  rtcMode        = MODE_PET;
 RTC_DATA_ATTR uint8_t  rtcClockStyle  = 0;
 RTC_DATA_ATTR CustomClockConfig rtcCustomClock;
 RTC_DATA_ATTR int16_t  rtcGalleryIdx  = 0;
@@ -35,6 +35,7 @@ PortalSettings settings;
 uint32_t lastActivityMs   = 0;
 uint32_t lastFrameMs      = 0;
 uint32_t lastStepSaved    = 0;
+uint32_t lastTimeSavedMs  = 0;
 uint32_t splashUntilMs    = 0;
 
 // Button debounce / long-press tracking
@@ -51,13 +52,14 @@ void saveToNvs() {
   prefs.putUChar("cstyle", settings.clockStyle);
   prefs.putBytes("cclk", &settings.customClock, sizeof(CustomClockConfig));
   prefs.putShort("gidx", uiState.galleryIndex);
+  time_t nowSec = time(nullptr);
+  if (nowSec >= 1700000000) {
+    prefs.putULong64("epoch", (uint64_t)nowSec);
+  }
   prefs.end();
 }
 
-// Seeds the ESP32 RTC from firmware compile date/time if clock isn't set yet
-void seedCompileTimeIfNeeded() {
-  if (time(nullptr) >= 1700000000) return;
-
+time_t getCompileEpoch() {
   const char* months = "JanFebMarAprMayJunJulAugSepOctNovDec";
   char monStr[4] = {0};
   int day = 1, year = 2026, hh = 0, mm = 0, ss = 0;
@@ -75,13 +77,22 @@ void seedCompileTimeIfNeeded() {
   t.tm_min  = mm;
   t.tm_sec  = ss;
   t.tm_isdst = -1;
+  return mktime(&t);
+}
 
-  time_t ep = mktime(&t);
-  if (ep > 1700000000) {
-    struct timeval tv = { .tv_sec = ep, .tv_usec = 0 };
+// Restores the newest valid time from either NVS flash or firmware compile timestamp
+void restoreBestTime(uint64_t nvsEpoch) {
+  if (time(nullptr) >= 1700000000) {
+    uiState.timeSynced = true;
+    return;
+  }
+  time_t compEp = getCompileEpoch();
+  time_t best = ((time_t)nvsEpoch > compEp) ? (time_t)nvsEpoch : compEp;
+  if (best > 1700000000) {
+    struct timeval tv = { .tv_sec = best, .tv_usec = 0 };
     settimeofday(&tv, nullptr);
     uiState.timeSynced = true;
-    Serial.printf("[Time] Seeded from compile time: %s %s\n", __DATE__, __TIME__);
+    Serial.printf("[Time] Restored from %s: %ld\n", ((time_t)nvsEpoch > compEp) ? "NVS" : "Compile", (long)best);
   }
 }
 
@@ -235,7 +246,7 @@ void handleImuEvents(uint32_t nowMs) {
       uiState.findWatchFlash = false;
       return;
     }
-    // Double-tap cycles smartwatch modes: Clock -> Steps -> Stopwatch -> Pet -> Gallery
+    // Double-tap cycles modes: Desk Bot -> Clock -> Steps -> Timer -> Photos
     uiState.mode = (KeychainMode)((uiState.mode + 1) % MODE_COUNT);
     if (uiState.mode == MODE_GALLERY) {
       uiState.imageDirty = true;
@@ -270,22 +281,23 @@ void setup() {
   if (prefs.getBytesLength("cclk") == sizeof(CustomClockConfig)) {
     prefs.getBytes("cclk", &settings.customClock, sizeof(CustomClockConfig));
   }
-  uint8_t nvsMode = prefs.getUChar("mode", MODE_CLOCK);
+  uint8_t nvsMode = prefs.getUChar("mode", MODE_PET);
   int16_t nvsGidx = prefs.getShort("gidx", 0);
+  uint64_t nvsEpoch = prefs.getULong64("epoch", 0);
   prefs.end();
 
   if (wokeFromSleep && rtcBootMagic == BOOT_MAGIC) {
     uiState.steps        = rtcSteps;
-    uiState.mode         = (KeychainMode)(rtcMode < MODE_COUNT ? rtcMode : MODE_CLOCK);
+    uiState.mode         = (KeychainMode)(rtcMode < MODE_COUNT ? rtcMode : MODE_PET);
     settings.clockStyle  = rtcClockStyle;
     settings.customClock = rtcCustomClock;
     uiState.galleryIndex = rtcGalleryIdx;
     uiState.timeSynced   = rtcTimeSynced;
   } else {
     uiState.steps        = nvsSteps;
-    uiState.mode         = (KeychainMode)(nvsMode < MODE_COUNT ? nvsMode : MODE_CLOCK);
+    uiState.mode         = (KeychainMode)(nvsMode < MODE_COUNT ? nvsMode : MODE_PET);
     uiState.galleryIndex = nvsGidx;
-    seedCompileTimeIfNeeded();
+    restoreBestTime(nvsEpoch);
     syncRtcFromState();
   }
   uiState.stepGoal    = settings.stepGoal;
@@ -325,7 +337,7 @@ void setup() {
   };
 
   if (!wokeFromSleep) {
-    ui.showSplash("KEYCHAIN", BLE_DEVICE_NAME, "Bluetooth Ready", 0x3EBF);
+    ui.showSplash("DESK BOT", BLE_DEVICE_NAME, "Bluetooth Ready", 0x3EBF);
     splashUntilMs = millis() + 2000;
   } else {
     uiState.mood = MOOD_HAPPY;
@@ -334,7 +346,8 @@ void setup() {
 
   lastActivityMs = millis();
   lastFrameMs = millis();
-  Serial.println("[Boot] Smart Keychain Ready (BLE)!");
+  lastTimeSavedMs = millis();
+  Serial.println("[Boot] Desk Bot Keychain Ready (BLE)!");
 }
 
 void updateStopwatch(uint32_t nowMs) {
@@ -370,6 +383,17 @@ void loop() {
   updateStopwatch(nowMs);
   handleButton(nowMs);
   handleImuEvents(nowMs);
+
+  // Checkpoint current epoch to NVS every 60s so cold boots retain recent time
+  if (nowMs - lastTimeSavedMs >= 60000) {
+    lastTimeSavedMs = nowMs;
+    time_t nowSec = time(nullptr);
+    if (nowSec >= 1700000000) {
+      prefs.begin("keychain", false);
+      prefs.putULong64("epoch", (uint64_t)nowSec);
+      prefs.end();
+    }
+  }
 
   // Render UI (~20 FPS when BLE connected, ~30 FPS standalone; 5 FPS for static photo/bg)
   uint32_t frameInterval = 33;

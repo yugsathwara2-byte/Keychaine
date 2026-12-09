@@ -9,6 +9,7 @@ struct PortalSettings {
   uint8_t brightness = DEFAULT_BRIGHTNESS;
   uint32_t stepGoal  = DEFAULT_STEP_GOAL;
   uint8_t clockStyle = 0;
+  bool use12h        = false;
   CustomClockConfig customClock;
 };
 

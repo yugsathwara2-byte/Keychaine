@@ -231,8 +231,12 @@ void PetUi::renderPet(const ImuData& imu, UiState& state, uint32_t nowMs) {
   // Subtle top mini clock + BLE indicator
   struct tm tmNow;
   if (getLocalTime(&tmNow, 0) && state.timeSynced) {
-    char buf[8];
-    snprintf(buf, sizeof(buf), "%02d:%02d", tmNow.tm_hour, tmNow.tm_min);
+    const char* ampm = "";
+    int h = state.use12h ? (tmNow.tm_hour % 12 ? tmNow.tm_hour % 12 : 12) : tmNow.tm_hour;
+    if (state.use12h) ampm = (tmNow.tm_hour >= 12) ? "PM" : "AM";
+    char buf[14];
+    if (state.use12h) snprintf(buf, sizeof(buf), "%d:%02d %s", h, tmNow.tm_min, ampm);
+    else snprintf(buf, sizeof(buf), "%02d:%02d", h, tmNow.tm_min);
     drawCenteredText(buf, 22, 2, COL_MUTED);
   }
   drawBleBadge(120, 44, state.bleConnected);
@@ -270,6 +274,9 @@ void PetUi::renderClock(const ImuData& imu, const UiState& state, uint32_t nowMs
   strftime(dateBuf, sizeof(dateBuf), "%a %b %d", &tmNow);
   for (int i = 0; dateBuf[i]; i++) dateBuf[i] = toupper(dateBuf[i]);
 
+  const char* ampm = (tmNow.tm_hour >= 12) ? "PM" : "AM";
+  int dispHour = state.use12h ? (tmNow.tm_hour % 12 ? tmNow.tm_hour % 12 : 12) : tmNow.tm_hour;
+
   if (style == 1) {
     // STYLE 1: Classic Analog Watch Face
     _canvas->drawCircle(120, 120, 116, COL_MUTED);
@@ -300,9 +307,16 @@ void PetUi::renderClock(const ImuData& imu, const UiState& state, uint32_t nowMs
     drawArcRing(120, 120, 112, 5, -90.0f, secSweep, COL_MINT);
 
     char hhBuf[4], mmBuf[4];
-    snprintf(hhBuf, sizeof(hhBuf), "%02d", tmNow.tm_hour);
+    if (state.use12h) snprintf(hhBuf, sizeof(hhBuf), "%d", dispHour);
+    else snprintf(hhBuf, sizeof(hhBuf), "%02d", dispHour);
     snprintf(mmBuf, sizeof(mmBuf), "%02d", tmNow.tm_min);
     drawCenteredText(hhBuf, 44, 6, COL_WHITE);
+    if (state.use12h) {
+      _canvas->setTextSize(2);
+      _canvas->setTextColor(COL_AMBER);
+      _canvas->setCursor(166, 66);
+      _canvas->print(ampm);
+    }
     drawCenteredText(mmBuf, 102, 6, COL_MINT);
     drawCenteredText(dateBuf, 162, 2, COL_MUTED);
   } else if (style == 3) {
@@ -313,11 +327,13 @@ void PetUi::renderClock(const ImuData& imu, const UiState& state, uint32_t nowMs
     drawArcRing(120, 120, 102, 6, -90.0f, secSweep, COL_CYAN);
 
     drawCenteredText(dateBuf, 62, 2, COL_PINK);
-    char timeBuf[8];
-    snprintf(timeBuf, sizeof(timeBuf), "%02d:%02d", tmNow.tm_hour, tmNow.tm_min);
+    char timeBuf[10];
+    if (state.use12h) snprintf(timeBuf, sizeof(timeBuf), "%d:%02d", dispHour, tmNow.tm_min);
+    else snprintf(timeBuf, sizeof(timeBuf), "%02d:%02d", dispHour, tmNow.tm_min);
     drawCenteredText(timeBuf, 96, 5, COL_CYAN);
-    char secBuf[6];
-    snprintf(secBuf, sizeof(secBuf), ":%02d", tmNow.tm_sec);
+    char secBuf[10];
+    if (state.use12h) snprintf(secBuf, sizeof(secBuf), ":%02d %s", tmNow.tm_sec, ampm);
+    else snprintf(secBuf, sizeof(secBuf), ":%02d", tmNow.tm_sec);
     drawCenteredText(secBuf, 146, 2, COL_AMBER);
   } else {
     // STYLE 0: Cyber Ring (Default)
@@ -336,11 +352,13 @@ void PetUi::renderClock(const ImuData& imu, const UiState& state, uint32_t nowMs
     _canvas->fillCircle(120 + cosf(secAng) * 100, 120 + sinf(secAng) * 100, 4, COL_WHITE);
 
     drawCenteredText(dateBuf, 64, 2, COL_SKY);
-    char timeBuf[8];
-    snprintf(timeBuf, sizeof(timeBuf), "%02d:%02d", tmNow.tm_hour, tmNow.tm_min);
+    char timeBuf[10];
+    if (state.use12h) snprintf(timeBuf, sizeof(timeBuf), "%d:%02d", dispHour, tmNow.tm_min);
+    else snprintf(timeBuf, sizeof(timeBuf), "%02d:%02d", dispHour, tmNow.tm_min);
     drawCenteredText(timeBuf, 98, 5, COL_WHITE);
-    char secBuf[6];
-    snprintf(secBuf, sizeof(secBuf), ":%02d", tmNow.tm_sec);
+    char secBuf[10];
+    if (state.use12h) snprintf(secBuf, sizeof(secBuf), ":%02d %s", tmNow.tm_sec, ampm);
+    else snprintf(secBuf, sizeof(secBuf), ":%02d", tmNow.tm_sec);
     drawCenteredText(secBuf, 146, 2, COL_CYAN);
   }
 
@@ -406,9 +424,10 @@ void PetUi::renderCustomClock(const struct tm& tmNow, const UiState& state, uint
   }
 
   // Format hour (12h vs 24h)
+  bool use12 = cfg.is12h || state.use12h;
   int dispHour = tmNow.tm_hour;
   const char* ampm = "";
-  if (cfg.is12h) {
+  if (use12) {
     ampm = (dispHour >= 12) ? "PM" : "AM";
     dispHour %= 12;
     if (dispHour == 0) dispHour = 12;
@@ -456,12 +475,13 @@ void PetUi::renderCustomClock(const struct tm& tmNow, const UiState& state, uint
       drawCenteredText(dateBuf, 70, 2, acc);
     }
     char timeBuf[10];
-    snprintf(timeBuf, sizeof(timeBuf), "%02d:%02d", dispHour, tmNow.tm_min);
+    if (use12) snprintf(timeBuf, sizeof(timeBuf), "%d:%02d", dispHour, tmNow.tm_min);
+    else snprintf(timeBuf, sizeof(timeBuf), "%02d:%02d", dispHour, tmNow.tm_min);
     drawCenteredText(timeBuf, 98, 5, COL_WHITE);
 
-    if (cfg.showSeconds || cfg.is12h) {
+    if (cfg.showSeconds || use12) {
       char subBuf[12];
-      if (cfg.showSeconds && cfg.is12h) snprintf(subBuf, sizeof(subBuf), ":%02d %s", tmNow.tm_sec, ampm);
+      if (cfg.showSeconds && use12) snprintf(subBuf, sizeof(subBuf), ":%02d %s", tmNow.tm_sec, ampm);
       else if (cfg.showSeconds) snprintf(subBuf, sizeof(subBuf), ":%02d", tmNow.tm_sec);
       else snprintf(subBuf, sizeof(subBuf), "%s", ampm);
       drawCenteredText(subBuf, 146, 2, acc);

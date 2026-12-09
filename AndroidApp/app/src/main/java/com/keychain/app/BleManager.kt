@@ -33,6 +33,7 @@ data class CustomClockConfig(
 data class KeychainStatus(
     val mode: Int = 0,
     val clockStyle: Int = 0,
+    val use12h: Boolean = false,
     val swRunning: Boolean = false,
     val timerMode: Boolean = false,
     val customClock: CustomClockConfig = CustomClockConfig(),
@@ -255,6 +256,7 @@ class BleManager(private val context: Context) {
             _status.value = KeychainStatus(
                 mode = obj.optInt("mode", 0),
                 clockStyle = obj.optInt("clock", 0),
+                use12h = obj.optInt("fmt12", 0) == 1,
                 swRunning = obj.optInt("swRun", 0) == 1,
                 timerMode = obj.optInt("tMode", 0) == 1,
                 customClock = customClock,

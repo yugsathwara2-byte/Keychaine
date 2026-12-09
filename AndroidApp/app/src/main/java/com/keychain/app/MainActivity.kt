@@ -389,6 +389,38 @@ fun ClockGalleryTab(ble: BleManager, status: KeychainStatus) {
             }
         }
 
+        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131A26))) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("TIME FORMAT", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF8B9BB4), modifier = Modifier.weight(1f))
+                Button(
+                    onClick = {
+                        is12h = false
+                        ble.sendCommand("FMT:24")
+                    },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (!status.use12h) Color(0xFF22D3EE) else Color(0xFF1C2638),
+                        contentColor = if (!status.use12h) Color(0xFF041016) else Color.White
+                    )
+                ) { Text("24-Hour", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                Button(
+                    onClick = {
+                        is12h = true
+                        ble.sendCommand("FMT:12")
+                    },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (status.use12h) Color(0xFF22D3EE) else Color(0xFF1C2638),
+                        contentColor = if (status.use12h) Color(0xFF041016) else Color.White
+                    )
+                ) { Text("12-Hour AM/PM", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+            }
+        }
+
         styles.forEach { (id, name, desc) ->
             val selected = status.clockStyle == id && status.mode == 1
             Card(

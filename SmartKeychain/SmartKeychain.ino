@@ -14,6 +14,7 @@
 RTC_DATA_ATTR uint32_t rtcSteps       = 0;
 RTC_DATA_ATTR uint8_t  rtcMode        = MODE_PET;
 RTC_DATA_ATTR uint8_t  rtcClockStyle  = 0;
+RTC_DATA_ATTR bool     rtcUse12h      = false;
 RTC_DATA_ATTR CustomClockConfig rtcCustomClock;
 RTC_DATA_ATTR int16_t  rtcGalleryIdx  = 0;
 RTC_DATA_ATTR bool     rtcTimeSynced  = false;
@@ -50,6 +51,7 @@ void saveToNvs() {
   prefs.putUChar("bri", settings.brightness);
   prefs.putUChar("mode", (uint8_t)uiState.mode);
   prefs.putUChar("cstyle", settings.clockStyle);
+  prefs.putBool("fmt12", settings.use12h);
   prefs.putBytes("cclk", &settings.customClock, sizeof(CustomClockConfig));
   prefs.putShort("gidx", uiState.galleryIndex);
   time_t nowSec = time(nullptr);
@@ -100,6 +102,7 @@ void syncRtcFromState() {
   rtcSteps       = uiState.steps;
   rtcMode        = (uint8_t)uiState.mode;
   rtcClockStyle  = settings.clockStyle;
+  rtcUse12h      = settings.use12h;
   rtcCustomClock = settings.customClock;
   rtcGalleryIdx  = uiState.galleryIndex;
   rtcTimeSynced  = uiState.timeSynced;
@@ -278,9 +281,11 @@ void setup() {
   settings.stepGoal = prefs.getUInt("goal", DEFAULT_STEP_GOAL);
   settings.brightness = prefs.getUChar("bri", DEFAULT_BRIGHTNESS);
   settings.clockStyle = prefs.getUChar("cstyle", 0);
+  settings.use12h     = prefs.getBool("fmt12", false);
   if (prefs.getBytesLength("cclk") == sizeof(CustomClockConfig)) {
     prefs.getBytes("cclk", &settings.customClock, sizeof(CustomClockConfig));
   }
+  settings.customClock.is12h = settings.use12h;
   uint8_t nvsMode = prefs.getUChar("mode", MODE_PET);
   int16_t nvsGidx = prefs.getShort("gidx", 0);
   uint64_t nvsEpoch = prefs.getULong64("epoch", 0);
@@ -290,7 +295,9 @@ void setup() {
     uiState.steps        = rtcSteps;
     uiState.mode         = (KeychainMode)(rtcMode < MODE_COUNT ? rtcMode : MODE_PET);
     settings.clockStyle  = rtcClockStyle;
+    settings.use12h      = rtcUse12h;
     settings.customClock = rtcCustomClock;
+    settings.customClock.is12h = rtcUse12h;
     uiState.galleryIndex = rtcGalleryIdx;
     uiState.timeSynced   = rtcTimeSynced;
   } else {
@@ -302,6 +309,7 @@ void setup() {
   }
   uiState.stepGoal    = settings.stepGoal;
   uiState.clockStyle  = settings.clockStyle;
+  uiState.use12h      = settings.use12h;
   uiState.customClock = settings.customClock;
   lastStepSaved       = uiState.steps;
 

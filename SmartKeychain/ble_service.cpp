@@ -303,11 +303,21 @@ void BleService::processCommand(const String& raw) {
       _settings->customClock.showSeconds = (sSec != 0);
       _settings->customClock.useBgImage  = (uBg != 0);
       _settings->clockStyle = 4;
+      _settings->use12h = _settings->customClock.is12h;
       _ui->customClock = _settings->customClock;
+      _ui->use12h      = _settings->use12h;
       _ui->clockStyle  = 4;
       _ui->mode        = MODE_CLOCK;
       if (onSettingsChanged) onSettingsChanged();
     }
+  } else if (cmd.startsWith("FMT:")) {
+    int f = cmd.substring(4).toInt();
+    bool is12 = (f == 12 || f == 1);
+    _settings->use12h = is12;
+    _settings->customClock.is12h = is12;
+    _ui->use12h = is12;
+    _ui->customClock.is12h = is12;
+    if (onSettingsChanged) onSettingsChanged();
   } else if (cmd.startsWith("SW:")) {
     String sub = cmd.substring(3);
     _ui->mode = MODE_STOPWATCH;
@@ -473,6 +483,7 @@ String BleService::buildStatusJson() {
   String json = "{";
   json += "\"mode\":" + String((int)_ui->mode) + ",";
   json += "\"clock\":" + String((int)_ui->clockStyle) + ",";
+  json += "\"fmt12\":" + String(_ui->use12h ? 1 : 0) + ",";
   json += "\"swRun\":" + String(_ui->swRunning ? 1 : 0) + ",";
   json += "\"tMode\":" + String(_ui->timerMode ? 1 : 0) + ",";
   json += "\"cclk\":\"" + String(_settings->customClock.layout) + ","

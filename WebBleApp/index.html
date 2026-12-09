@@ -108,6 +108,10 @@
         <h2 style="margin:0">Watch Face Gallery</h2>
         <button class="mint" onclick="syncTime()">Sync Time</button>
       </div>
+      <div class="grid2" style="margin-bottom:10px">
+        <button id="fmt24Btn" onclick="sendCmd('FMT:24')">24-Hour Format</button>
+        <button id="fmt12Btn" onclick="sendCmd('FMT:12')">12-Hour AM/PM</button>
+      </div>
       <div class="clock-card" data-c="0" onclick="sendCmd('CLOCK:0')">
         <div class="clock-dot" style="border-color:#22d3ee"></div>
         <div><b>Cyber Ring</b><div class="sub">60-tick dial + sweeping cyan seconds</div></div>
@@ -292,6 +296,8 @@ function applyStatus(txt){
     const d = JSON.parse(txt);
     document.querySelectorAll('#modeBtns button').forEach(b=>b.classList.toggle('active', Number(b.dataset.m)===d.mode));
     document.querySelectorAll('.clock-card').forEach(c=>c.classList.toggle('sel', Number(c.dataset.c)===d.clock && d.mode===1));
+    document.getElementById('fmt24Btn').classList.toggle('active', !d.fmt12);
+    document.getElementById('fmt12Btn').classList.toggle('active', !!d.fmt12);
     document.getElementById('swState').textContent = (d.tMode ? 'TIMER' : 'STOPWATCH') + (d.swRun ? ' • RUNNING' : ' • PAUSED');
     if (d.cclk) {
       const p = d.cclk.split(',');

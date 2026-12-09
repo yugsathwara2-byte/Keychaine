@@ -21,6 +21,7 @@ struct UiState {
   bool timeSynced = false;
   bool bleConnected = false;
   uint8_t clockStyle = 0;  // 0=Cyber, 1=Analog, 2=Minimal, 3=Retro, 4=Custom Face
+  bool use12h = false;     // Global 12-hour (AM/PM) vs 24-hour format
   CustomClockConfig customClock;
   bool dimming = false;
   uint32_t lastStepFlashMs = 0;

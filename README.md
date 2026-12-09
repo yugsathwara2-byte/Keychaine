@@ -4,7 +4,7 @@ A pocket **Desk Bot / Keychain companion** over **Bluetooth Low Energy (BLE)** s
 
 ### Features
 1. **Mochi-style Desk Bot Pet** — Tilt-tracking eyes, natural blinking, dizzy/happy/love/sleepy reactions (boots directly into Desk Bot mode or resumes your last screen).
-2. **Desk Clock Gallery + Custom Clock Designer** — Switch between **Cyber Ring**, **Classic Analog**, **Minimal Bold**, **Retro Neon**, and your **Custom Clock Face** (Digital / Analog / Hybrid layout, accent color, bezel ring style, 12h/24h, Date/Steps/Seconds toggles, and optional **Photo Wallpaper** background). Time persists across deep sleep (hardware RTC) and reboots (NVS flash checkpoints).
+2. **Desk Clock Gallery + Custom Clock Designer** — Switch between **Cyber Ring**, **Classic Analog**, **Minimal Bold**, **Retro Neon**, and your **Custom Clock Face** (Digital / Analog / Hybrid layout, accent color, bezel ring style, global **12h AM/PM or 24h** format, Date/Steps/Seconds toggles, and optional **Photo Wallpaper** background). Time persists across deep sleep (hardware RTC) and reboots (NVS flash checkpoints).
 3. **Stopwatch & Countdown Timer** — Built-in stopwatch and quick countdown timers (`1m`, `3m`, `5m`, `10m`) controllable from both the keychain (`BOOT` / shake) and the Android app.
 4. **Alerts & Find Bot** — Push custom reminder/alert banners from your phone or flash the screen (`Find Bot`).
 5. **Fitness Step Counter** — Real-time MPU-6050 pedometer with circular daily goal ring, distance (km), calories, and milestone celebrations.

@@ -38,7 +38,7 @@ See [wiring_diagram.png](wiring_diagram.png) and [perfboard_layout.png](perfboar
 | `INT` | `D3` | `GPIO 4` | RTC GPIO4 — wakes ESP32-S3 from deep sleep |
 
 ### Optional Touch Sensor / Action Button -> 14-Pin XIAO ESP32-S3 (`D0`)
-You have a completely free RTC/Touch pin **`D0` (`GPIO 1` / `T1`)**! Choose whichever you prefer (default is Option A, **no extra module needed**):
+You have a completely free RTC/Touch pin **`D0` (`GPIO 1` / `T1`)**! Default in `config.h` is **Option B (TTP223 module)**, or change `TOUCH_SENSOR_MODE`:
 - **Option A (Built-in ESP32-S3 Capacitive Touch — `TOUCH_SENSOR_MODE = 0`):** Solder a wire from **`D0`** to a small copper foil tape pad, brass screw, or metal keychain ring.
 - **Option B (TTP223 Touch Module — `TOUCH_SENSOR_MODE = 1`):** `VCC -> 3V3`, `GND -> GND`, `I/O -> D0`.
 - **Option C (Mini Tactile Push Button — `TOUCH_SENSOR_MODE = 2`):** Wire button between **`D0`** and **`GND`**.

@@ -20,8 +20,15 @@ constexpr int8_t PIN_I2C_SDA  = 5;   // D4  (GPIO5)  -> MPU6050 SDA
 constexpr int8_t PIN_I2C_SCL  = 6;   // D5  (GPIO6)  -> MPU6050 SCL
 constexpr int8_t PIN_MPU_INT  = 4;   // D3  (GPIO4)  -> MPU6050 INT (RTC deep-sleep wake)
 
-// Mode / Action Button (Built-in BOOT button = GPIO0; or change to 1 for external button on D0)
+// Mode / Action Button (Built-in BOOT button = GPIO0)
 constexpr int8_t PIN_BTN_MODE = 0;   // Active LOW with internal pull-up
+
+// Touch Sensor / External Stopwatch & Action Button on D0 (GPIO1 = Touch T1)
+// 0 = Built-in ESP32-S3 capacitive touch (just solder a wire / copper pad to D0!)
+// 1 = TTP223 capacitive touch module (VCC->3V3, GND->GND, I/O->D0, active HIGH)
+// 2 = Physical tactile push button (D0 -> GND, active LOW with INPUT_PULLUP)
+constexpr int8_t  PIN_TOUCH_BTN     = 1;
+constexpr uint8_t TOUCH_SENSOR_MODE = 0;
 
 // Display Dimensions & Rotation (0=0°, 1=90°, 2=180°, 3=270°)
 constexpr int16_t SCREEN_W     = 240;

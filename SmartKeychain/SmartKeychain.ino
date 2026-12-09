@@ -39,10 +39,20 @@ uint32_t lastStepSaved    = 0;
 uint32_t lastTimeSavedMs  = 0;
 uint32_t splashUntilMs    = 0;
 
-// Button debounce / long-press tracking
+// Button debounce / long-press tracking (GPIO0 BOOT button)
 bool     btnWasDown       = false;
 uint32_t btnDownMs        = 0;
 bool     btnLongHandled   = false;
+
+// Touch Sensor / External Button tracking (D0 / GPIO1)
+uint32_t touchBaseline    = 25000;
+bool     touchIsDown      = false;
+uint8_t  touchDebCnt      = 0;
+uint32_t touchDownMs      = 0;
+bool     touchLongHandled = false;
+bool     touchPendingTap  = false;
+uint32_t touchLastTapMs   = 0;
+uint32_t touchLastPollMs  = 0;
 
 void saveToNvs() {
   prefs.begin("keychain", false);
@@ -185,6 +195,188 @@ void handleButton(uint32_t nowMs) {
   }
 }
 
+void initTouchSensor() {
+  if (TOUCH_SENSOR_MODE == 1) {
+    pinMode(PIN_TOUCH_BTN, INPUT_PULLDOWN);
+  } else if (TOUCH_SENSOR_MODE == 2) {
+    pinMode(PIN_TOUCH_BTN, INPUT_PULLUP);
+  } else {
+    uint64_t sum = 0;
+    for (int i = 0; i < 16; i++) {
+      sum += touchRead(PIN_TOUCH_BTN);
+      delay(3);
+    }
+    touchBaseline = (uint32_t)(sum / 16);
+    Serial.printf("[Touch] Capacitive D0 baseline=%lu\n", (unsigned long)touchBaseline);
+  }
+}
+
+bool readTouchSample() {
+  if (TOUCH_SENSOR_MODE == 1) return digitalRead(PIN_TOUCH_BTN) == HIGH;
+  if (TOUCH_SENSOR_MODE == 2) return digitalRead(PIN_TOUCH_BTN) == LOW;
+
+  uint32_t val = (uint32_t)touchRead(PIN_TOUCH_BTN);
+  uint32_t margin = max<uint32_t>(7500, touchBaseline / 4);
+  if (!touchIsDown && val < touchBaseline + margin / 2) {
+    touchBaseline = (touchBaseline * 31 + val) / 32;
+  }
+  uint32_t trig = touchIsDown ? (touchBaseline + margin / 2) : (touchBaseline + margin);
+  return val > trig;
+}
+
+void cycleModeNext(uint32_t nowMs) {
+  uiState.mode = (KeychainMode)((uiState.mode + 1) % MODE_COUNT);
+  if (uiState.mode == MODE_GALLERY) {
+    uiState.imageDirty = true;
+    uiState.imageOverlayUntilMs = nowMs + 2000;
+  } else if (uiState.mode == MODE_PET) {
+    uiState.mood = MOOD_HAPPY;
+    uiState.moodUntilMs = nowMs + 1500;
+  }
+  syncRtcFromState();
+  ble.notifyStatus();
+}
+
+void onTouchSingleTap(uint32_t nowMs) {
+  lastActivityMs = nowMs;
+  if (uiState.alertUntilMs > nowMs || uiState.timerDone) {
+    uiState.alertUntilMs = 0;
+    uiState.findWatchFlash = false;
+    uiState.timerDone = false;
+    return;
+  }
+
+  switch (uiState.mode) {
+    case MODE_PET:
+      // Pet Mochi!
+      uiState.mood = MOOD_LOVE;
+      uiState.moodUntilMs = nowMs + 2600;
+      uiState.petPatUntilMs = nowMs + 2200;
+      break;
+    case MODE_CLOCK:
+      settings.clockStyle = (settings.clockStyle + 1) % 5;
+      uiState.clockStyle = settings.clockStyle;
+      syncRtcFromState();
+      saveToNvs();
+      ble.notifyStatus();
+      break;
+    case MODE_STEPS:
+      // Quick jump from Steps to Stopwatch/Timer
+      uiState.mode = MODE_STOPWATCH;
+      syncRtcFromState();
+      ble.notifyStatus();
+      break;
+    case MODE_STOPWATCH:
+      uiState.swRunning = !uiState.swRunning;
+      uiState.swLastTickMs = nowMs;
+      ble.notifyStatus();
+      break;
+    case MODE_GALLERY:
+      if (uiState.galleryCount > 1) {
+        ble.selectGalleryIndex(uiState.galleryIndex + 1);
+        uiState.imageOverlayUntilMs = nowMs + 2200;
+        syncRtcFromState();
+        ble.notifyStatus();
+      } else {
+        cycleModeNext(nowMs);
+      }
+      break;
+    default:
+      cycleModeNext(nowMs);
+      break;
+  }
+}
+
+void onTouchLongHold(uint32_t nowMs) {
+  lastActivityMs = nowMs;
+  if (uiState.mode == MODE_STOPWATCH) {
+    bool hasProgress = uiState.swRunning || uiState.timerDone
+                    || (!uiState.timerMode && uiState.swElapsedMs > 0)
+                    || (uiState.timerMode && uiState.timerLeftMs != uiState.timerSetMs);
+    if (hasProgress) {
+      uiState.swRunning = false;
+      uiState.timerDone = false;
+      if (uiState.timerMode) uiState.timerLeftMs = uiState.timerSetMs;
+      else uiState.swElapsedMs = 0;
+    } else {
+      uiState.timerMode = !uiState.timerMode;
+      uiState.timerLeftMs = uiState.timerSetMs;
+      uiState.swElapsedMs = 0;
+    }
+    ble.notifyStatus();
+  } else if (uiState.mode == MODE_CLOCK) {
+    settings.use12h = !settings.use12h;
+    settings.customClock.is12h = settings.use12h;
+    uiState.use12h = settings.use12h;
+    uiState.customClock.is12h = settings.use12h;
+    syncRtcFromState();
+    saveToNvs();
+    ble.notifyStatus();
+  } else {
+    // Hold D0 from Bot / Steps / Photos jumps straight into Stopwatch!
+    uiState.mode = MODE_STOPWATCH;
+    syncRtcFromState();
+    ble.notifyStatus();
+  }
+}
+
+void handleTouchSensor(uint32_t nowMs) {
+  if (nowMs - touchLastPollMs < 12) return;
+  touchLastPollMs = nowMs;
+
+  bool raw = readTouchSample();
+  if (raw != touchIsDown) {
+    if (++touchDebCnt < 2) return;
+    touchDebCnt = 0;
+    touchIsDown = raw;
+
+    if (touchIsDown) {
+      touchDownMs = nowMs;
+      touchLongHandled = false;
+      lastActivityMs = nowMs;
+      if (uiState.dimming) {
+        uiState.dimming = false;
+        ui.setBrightness(settings.brightness);
+      }
+    } else if (!touchLongHandled && (nowMs - touchDownMs >= 25)) {
+      if (uiState.mode == MODE_STOPWATCH) {
+        // Instant 0ms Start/Pause on tap; double-tap still switches mode cleanly
+        if (touchPendingTap && (nowMs - touchLastTapMs <= 340)) {
+          touchPendingTap = false;
+          uiState.swRunning = !uiState.swRunning; // undo 1st tap toggle
+          cycleModeNext(nowMs);
+        } else {
+          touchPendingTap = true;
+          touchLastTapMs = nowMs;
+          onTouchSingleTap(nowMs);
+        }
+      } else {
+        if (touchPendingTap && (nowMs - touchLastTapMs <= 320)) {
+          touchPendingTap = false;
+          cycleModeNext(nowMs);
+        } else {
+          touchPendingTap = true;
+          touchLastTapMs = nowMs;
+        }
+      }
+    }
+  } else {
+    touchDebCnt = 0;
+    if (touchIsDown && !touchLongHandled && (nowMs - touchDownMs >= 850)) {
+      touchLongHandled = true;
+      touchPendingTap = false;
+      onTouchLongHold(nowMs);
+    }
+  }
+
+  if (touchPendingTap && !touchIsDown && (nowMs - touchLastTapMs > 340)) {
+    touchPendingTap = false;
+    if (uiState.mode != MODE_STOPWATCH) {
+      onTouchSingleTap(nowMs);
+    }
+  }
+}
+
 void handleImuEvents(uint32_t nowMs) {
   imu.update(nowMs);
   const ImuData& d = imu.data();
@@ -319,8 +511,9 @@ void setup() {
   }
   ui.setBrightness(settings.brightness);
 
-  // Initialize MPU-6050 IMU
+  // Initialize MPU-6050 IMU & D0 Touch Sensor
   imu.begin(PIN_I2C_SDA, PIN_I2C_SCL, PIN_MPU_INT);
+  initTouchSensor();
 
   // Initialize LittleFS & BLE GATT Service
   ble.begin(&uiState, &settings);
@@ -390,6 +583,7 @@ void loop() {
   }
   updateStopwatch(nowMs);
   handleButton(nowMs);
+  handleTouchSensor(nowMs);
   handleImuEvents(nowMs);
 
   // Checkpoint current epoch to NVS every 60s so cold boots retain recent time

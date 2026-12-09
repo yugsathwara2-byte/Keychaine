@@ -44,6 +44,7 @@ struct UiState {
   // Pet state
   PetMood mood = MOOD_NORMAL;
   uint32_t moodUntilMs = 0;
+  uint32_t petPatUntilMs = 0;
 
   // Gallery state
   int16_t galleryIndex = 0;

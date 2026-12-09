@@ -168,10 +168,11 @@ fun KeychainScreen(ble: BleManager) {
         },
         bottomBar = {
             NavigationBar(containerColor = Color(0xFF131A26)) {
-                NavigationBarItem(selected = tab == 0, onClick = { tab = 0 }, icon = { Icon(Icons.Default.Face, null) }, label = { Text("Desk Bot") })
+                NavigationBarItem(selected = tab == 0, onClick = { tab = 0 }, icon = { Icon(Icons.Default.Face, null) }, label = { Text("Bot") })
                 NavigationBarItem(selected = tab == 1, onClick = { tab = 1 }, icon = { Icon(Icons.Default.Schedule, null) }, label = { Text("Clocks") })
-                NavigationBarItem(selected = tab == 2, onClick = { tab = 2 }, icon = { Icon(Icons.Default.PhotoLibrary, null) }, label = { Text("Photos") })
-                NavigationBarItem(selected = tab == 3, onClick = { tab = 3 }, icon = { Icon(Icons.Default.DirectionsWalk, null) }, label = { Text("Steps") })
+                NavigationBarItem(selected = tab == 2, onClick = { tab = 2 }, icon = { Icon(Icons.Default.Timer, null) }, label = { Text("Timer") })
+                NavigationBarItem(selected = tab == 3, onClick = { tab = 3 }, icon = { Icon(Icons.Default.PhotoLibrary, null) }, label = { Text("Photos") })
+                NavigationBarItem(selected = tab == 4, onClick = { tab = 4 }, icon = { Icon(Icons.Default.DirectionsWalk, null) }, label = { Text("Steps") })
             }
         }
     ) { pad ->
@@ -179,8 +180,9 @@ fun KeychainScreen(ble: BleManager) {
             when (tab) {
                 0 -> DeskBotTab(ble, status)
                 1 -> ClockGalleryTab(ble, status)
-                2 -> ImageGalleryTab(ble, status, uploadProgress)
-                3 -> StepsTab(ble, status)
+                2 -> StopwatchTimerTab(ble, status)
+                3 -> ImageGalleryTab(ble, status, uploadProgress)
+                4 -> StepsTab(ble, status)
             }
         }
     }
@@ -259,46 +261,11 @@ fun DeskBotTab(ble: BleManager, status: KeychainStatus) {
         }
 
         Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131A26))) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("STOPWATCH & TIMER", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF8B9BB4))
-                    Text(
-                        text = (if (status.timerMode) "TIMER" else "STOPWATCH") + if (status.swRunning) " • RUNNING" else " • PAUSED",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (status.swRunning) Color(0xFF34D399) else Color(0xFF8B9BB4)
-                    )
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = { ble.sendCommand("SW:TOGGLE") },
-                        modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (status.swRunning) Color(0xFF2D2212) else Color(0xFF112E24),
-                            contentColor = if (status.swRunning) Color(0xFFFBBF24) else Color(0xFF34D399)
-                        )
-                    ) { Text(if (status.swRunning) "Pause" else "Start") }
-                    Button(
-                        onClick = { ble.sendCommand("SW:RESET") },
-                        modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1C2638), contentColor = Color.White)
-                    ) { Text("Reset") }
-                    Button(
-                        onClick = { ble.sendCommand("MODE:3") },
-                        modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF172838), contentColor = Color(0xFF22D3EE))
-                    ) { Text("Show") }
-                }
-                Text("QUICK COUNTDOWN PRESETS", fontSize = 11.sp, color = Color(0xFF8B9BB4))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(60 to "1m", 180 to "3m", 300 to "5m", 600 to "10m").forEach { (secs, label) ->
-                        OutlinedButton(
-                            onClick = { ble.sendCommand("TIMER:$secs") },
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(4.dp)
-                        ) { Text(label, fontSize = 12.sp) }
-                    }
-                }
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("TOUCH SENSOR (D0) ACTIONS", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF22D3EE))
+                Text("• Single Touch: Pet Mochi / Start-Pause Stopwatch / Next Clock or Photo", fontSize = 11.sp, color = Color(0xFFCBD5E1))
+                Text("• Double Touch: Switch Screen (Bot → Clock → Steps → Timer → Photos)", fontSize = 11.sp, color = Color(0xFFCBD5E1))
+                Text("• Hold D0 (~1s): Jump to Stopwatch / Reset Timer / Swap 12h↔24h", fontSize = 11.sp, color = Color(0xFFCBD5E1))
             }
         }
 
@@ -340,6 +307,104 @@ fun DeskBotTab(ble: BleManager, status: KeychainStatus) {
                         Spacer(Modifier.width(6.dp))
                         Text("Find Bot")
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun StopwatchTimerTab(ble: BleManager, status: KeychainStatus) {
+    var customMin by remember { mutableStateOf("2") }
+    var customSec by remember { mutableStateOf("0") }
+
+    Column(
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131A26))) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("STOPWATCH CONTROL", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF22D3EE))
+                    Text(
+                        text = (if (status.timerMode) "TIMER" else "STOPWATCH") + if (status.swRunning) " • RUNNING" else " • PAUSED",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (status.swRunning) Color(0xFF34D399) else Color(0xFF8B9BB4)
+                    )
+                }
+
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { ble.sendCommand("SW:TOGGLE") },
+                        modifier = Modifier.weight(1.4f),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (status.swRunning) Color(0xFF2D2212) else Color(0xFF112E24),
+                            contentColor = if (status.swRunning) Color(0xFFFBBF24) else Color(0xFF34D399)
+                        )
+                    ) {
+                        Icon(if (status.swRunning) Icons.Default.Pause else Icons.Default.PlayArrow, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (status.swRunning) "Pause" else "Start", fontWeight = FontWeight.Bold)
+                    }
+                    Button(
+                        onClick = { ble.sendCommand("SW:RESET") },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1C2638), contentColor = Color.White)
+                    ) { Text("Reset") }
+                    Button(
+                        onClick = { ble.sendCommand("MODE:3") },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF172838), contentColor = Color(0xFF22D3EE))
+                    ) { Text("Show") }
+                }
+            }
+        }
+
+        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131A26))) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("COUNTDOWN TIMER PRESETS", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF8B9BB4))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(30 to "30s", 60 to "1m", 180 to "3m").forEach { (secs, label) ->
+                        OutlinedButton(onClick = { ble.sendCommand("TIMER:$secs") }, modifier = Modifier.weight(1f)) { Text(label) }
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(300 to "5m", 600 to "10m", 900 to "15m").forEach { (secs, label) ->
+                        OutlinedButton(onClick = { ble.sendCommand("TIMER:$secs") }, modifier = Modifier.weight(1f)) { Text(label) }
+                    }
+                }
+
+                HorizontalDivider(color = Color(0xFF233046))
+                Text("CUSTOM TIMER", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF8B9BB4))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = customMin,
+                        onValueChange = { customMin = it.filter { c -> c.isDigit() }.take(2) },
+                        label = { Text("Minutes") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = customSec,
+                        onValueChange = { customSec = it.filter { c -> c.isDigit() }.take(2) },
+                        label = { Text("Seconds") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Button(
+                    onClick = {
+                        val m = customMin.toIntOrNull() ?: 0
+                        val s = customSec.toIntOrNull() ?: 0
+                        val total = (m * 60 + s).coerceIn(5, 3600)
+                        ble.sendCommand("TIMER:$total")
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.Timer, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Start Custom Countdown", fontWeight = FontWeight.Bold)
                 }
             }
         }

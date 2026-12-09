@@ -31,7 +31,7 @@
   .clock-card.sel{border:2px solid var(--acc);background:#122233}
   .clock-dot{width:44px;height:44px;border-radius:50%;background:#000;border:4px solid var(--acc);flex-shrink:0}
   .img-row{display:flex;align-items:center;justify-content:space-between;padding:8px 10px;background:#0e1420;border:1px solid var(--border);border-radius:10px;margin-top:6px}
-  .tabs{position:fixed;bottom:0;left:0;right:0;background:var(--card);border-top:1px solid var(--border);display:grid;grid-template-columns:repeat(4,1fr);max-width:520px;margin-inline:auto}
+  .tabs{position:fixed;bottom:0;left:0;right:0;background:var(--card);border-top:1px solid var(--border);display:grid;grid-template-columns:repeat(5,1fr);max-width:520px;margin-inline:auto}
   .tabs button{border:none;border-radius:0;background:transparent;padding:14px 4px;color:var(--mut)}
   .tabs button.active{color:var(--acc);background:#0f1826}
   .hidden{display:none}
@@ -72,20 +72,11 @@
       </div>
     </div>
     <div class="card">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-        <h2 style="margin:0">Stopwatch &amp; Timer</h2>
-        <span class="sub" id="swState">STOPWATCH • PAUSED</span>
-      </div>
-      <div class="grid3" style="margin-bottom:8px">
-        <button class="mint" id="swToggleBtn" onclick="sendCmd('SW:TOGGLE')">Start / Pause</button>
-        <button onclick="sendCmd('SW:RESET')">Reset</button>
-        <button onclick="sendCmd('MODE:3')">Show</button>
-      </div>
-      <div class="grid4">
-        <button onclick="sendCmd('TIMER:60')">1m</button>
-        <button onclick="sendCmd('TIMER:180')">3m</button>
-        <button onclick="sendCmd('TIMER:300')">5m</button>
-        <button onclick="sendCmd('TIMER:600')">10m</button>
+      <h2>Touch Sensor (D0) Actions</h2>
+      <div class="sub" style="line-height:1.5">
+        • <b>Single Touch:</b> Pet Mochi / Start-Pause Stopwatch / Next Clock or Photo<br>
+        • <b>Double Touch:</b> Switch Mode (Bot → Clock → Steps → Timer → Photos)<br>
+        • <b>Hold (~1s):</b> Jump to Stopwatch / Reset Timer / Swap 12h↔24h
       </div>
     </div>
     <div class="card">
@@ -169,8 +160,39 @@
     </div>
   </div>
 
-  <!-- TAB 2: IMAGE GALLERY -->
+  <!-- TAB 2: STOPWATCH & TIMER -->
   <div id="tab2" class="hidden">
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+        <h2 style="margin:0">Stopwatch Control</h2>
+        <span class="sub" id="swState">STOPWATCH • PAUSED</span>
+      </div>
+      <div class="grid3" style="margin-bottom:8px">
+        <button class="mint" id="swToggleBtn" onclick="sendCmd('SW:TOGGLE')">Start / Pause</button>
+        <button onclick="sendCmd('SW:RESET')">Reset</button>
+        <button onclick="sendCmd('MODE:3')">Show</button>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Countdown Timer</h2>
+      <div class="grid3" style="margin-bottom:8px">
+        <button onclick="sendCmd('TIMER:30')">30s</button>
+        <button onclick="sendCmd('TIMER:60')">1m</button>
+        <button onclick="sendCmd('TIMER:180')">3m</button>
+        <button onclick="sendCmd('TIMER:300')">5m</button>
+        <button onclick="sendCmd('TIMER:600')">10m</button>
+        <button onclick="sendCmd('TIMER:900')">15m</button>
+      </div>
+      <div class="grid2" style="margin-top:8px">
+        <input type="number" id="tmMin" value="2" min="0" max="60" placeholder="Min">
+        <input type="number" id="tmSec" value="0" min="0" max="59" placeholder="Sec">
+      </div>
+      <button class="active" style="width:100%;margin-top:8px" onclick="startCustomTimer()">Start Custom Timer</button>
+    </div>
+  </div>
+
+  <!-- TAB 3: IMAGE GALLERY -->
+  <div id="tab3" class="hidden">
     <div class="card">
       <h2>Upload Round Image (BLE)</h2>
       <input type="file" id="fileInput" accept="image/*" style="width:100%;color:var(--mut)">
@@ -194,8 +216,8 @@
     </div>
   </div>
 
-  <!-- TAB 3: FITNESS -->
-  <div id="tab3" class="hidden">
+  <!-- TAB 4: FITNESS -->
+  <div id="tab4" class="hidden">
     <div class="card" style="text-align:center">
       <h2>Fitness Step Counter</h2>
       <div style="font-size:2.6rem;font-weight:800;color:var(--mint)" id="stepVal">0</div>
@@ -216,8 +238,9 @@
   <div class="tabs">
     <button class="active" onclick="showTab(0,this)">Bot</button>
     <button onclick="showTab(1,this)">Clocks</button>
-    <button onclick="showTab(2,this)">Photos</button>
-    <button onclick="showTab(3,this)">Steps</button>
+    <button onclick="showTab(2,this)">Timer</button>
+    <button onclick="showTab(3,this)">Photos</button>
+    <button onclick="showTab(4,this)">Steps</button>
   </div>
   <div class="toast" id="toast"></div>
 
@@ -234,7 +257,7 @@ const enc = new TextEncoder(), dec = new TextDecoder();
 
 function toast(m){ const t=document.getElementById('toast'); t.textContent=m; t.classList.add('show'); setTimeout(()=>t.classList.remove('show'),2200); }
 function showTab(i,btn){
-  [0,1,2,3].forEach(k=>document.getElementById('tab'+k).classList.toggle('hidden', k!==i));
+  [0,1,2,3,4].forEach(k=>document.getElementById('tab'+k).classList.toggle('hidden', k!==i));
   document.querySelectorAll('.tabs button').forEach(b=>b.classList.remove('active'));
   btn.classList.add('active');
 }
@@ -276,6 +299,12 @@ async function sendCmd(c){
   await chCmd.writeValueWithResponse(enc.encode(c));
 }
 async function syncTime(){ await sendCmd('TIME:' + Math.floor(Date.now()/1000)); }
+async function startCustomTimer(){
+  const m = parseInt(document.getElementById('tmMin').value||'0', 10) || 0;
+  const s = parseInt(document.getElementById('tmSec').value||'0', 10) || 0;
+  const tot = Math.max(5, Math.min(3600, m * 60 + s));
+  await sendCmd('TIMER:' + tot);
+}
 async function sendAlert(){
   const t = (document.getElementById('alTitle').value||'Alert').replace(/\|/g,' ');
   const b = (document.getElementById('alBody').value||'Ping!').replace(/\|/g,' ');

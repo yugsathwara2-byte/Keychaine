@@ -166,7 +166,7 @@ void PetUi::renderPet(const ImuData& imu, UiState& state, uint32_t nowMs) {
     _canvas->fillRoundRect(lx - 26, ey + 20, 22, 10, 5, 0xA108);
     _canvas->fillRoundRect(rx + 4,  ey + 20, 22, 10, 5, 0xA108);
   } else if (state.mood == MOOD_LOVE) {
-    // Heart eyes
+    // Heart eyes + rosy blush when petted
     auto drawHeart = [&](int16_t hx, int16_t hy, uint16_t col) {
       _canvas->fillCircle(hx - 10, hy - 6, 11, col);
       _canvas->fillCircle(hx + 10, hy - 6, 11, col);
@@ -174,6 +174,11 @@ void PetUi::renderPet(const ImuData& imu, UiState& state, uint32_t nowMs) {
     };
     drawHeart(lx, ey, COL_PINK);
     drawHeart(rx, ey, COL_PINK);
+    _canvas->fillRoundRect(lx - 26, ey + 24, 20, 9, 4, 0xA108);
+    _canvas->fillRoundRect(rx + 6,  ey + 24, 20, 9, 4, 0xA108);
+    if (state.petPatUntilMs > nowMs) {
+      drawCenteredText("*pat pat*", 176, 1, COL_PINK);
+    }
   } else if (state.mood == MOOD_DIZZY) {
     // >< dizzy eyes
     auto drawCrossEye = [&](int16_t cx, int16_t cy) {
@@ -512,7 +517,8 @@ void PetUi::renderStopwatch(const UiState& state, uint32_t nowMs) {
     char tbuf[12];
     snprintf(tbuf, sizeof(tbuf), "%02lu:%02lu", (unsigned long)(totalSec / 60), (unsigned long)(totalSec % 60));
     drawCenteredText(tbuf, 100, 4, COL_WHITE);
-    drawCenteredText(state.swRunning ? "Shake: Pause" : "Shake: Start", 162, 1, COL_MUTED);
+    drawCenteredText(state.swRunning ? "Touch/Shake: Pause" : "Touch/Shake: Start", 160, 1, COL_MUTED);
+    drawCenteredText("Hold D0: Reset/Swap", 176, 1, COL_MUTED);
   } else {
     uint16_t col = state.swRunning ? COL_MINT : COL_CYAN;
     drawArcRing(120, 120, 108, 8, 0, 360, COL_DARK_RING);
@@ -525,8 +531,8 @@ void PetUi::renderStopwatch(const UiState& state, uint32_t nowMs) {
     char sbuf[16];
     snprintf(sbuf, sizeof(sbuf), "%02lu:%02lu.%lu", (unsigned long)((totalSec / 60) % 100), (unsigned long)(totalSec % 60), (unsigned long)tenths);
     drawCenteredText(sbuf, 104, 3, COL_WHITE);
-    drawCenteredText(state.swRunning ? "Shake: Pause" : "Shake: Start", 160, 1, COL_MUTED);
-    drawCenteredText("Hold BOOT: Reset", 178, 1, COL_MUTED);
+    drawCenteredText(state.swRunning ? "Touch/Shake: Pause" : "Touch/Shake: Start", 160, 1, COL_MUTED);
+    drawCenteredText("Hold D0: Reset/Timer", 178, 1, COL_MUTED);
   }
   drawBleBadge(120, 34, state.bleConnected);
 }

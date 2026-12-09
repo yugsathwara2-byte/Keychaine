@@ -37,6 +37,12 @@ See [wiring_diagram.png](wiring_diagram.png) and [perfboard_layout.png](perfboar
 | `SCL` | `D5` | `GPIO 6` | I2C Clock |
 | `INT` | `D3` | `GPIO 4` | RTC GPIO4 — wakes ESP32-S3 from deep sleep |
 
+### Optional Touch Sensor / Action Button -> 14-Pin XIAO ESP32-S3 (`D0`)
+You have a completely free RTC/Touch pin **`D0` (`GPIO 1` / `T1`)**! Choose whichever you prefer (default is Option A, **no extra module needed**):
+- **Option A (Built-in ESP32-S3 Capacitive Touch — `TOUCH_SENSOR_MODE = 0`):** Solder a wire from **`D0`** to a small copper foil tape pad, brass screw, or metal keychain ring.
+- **Option B (TTP223 Touch Module — `TOUCH_SENSOR_MODE = 1`):** `VCC -> 3V3`, `GND -> GND`, `I/O -> D0`.
+- **Option C (Mini Tactile Push Button — `TOUCH_SENSOR_MODE = 2`):** Wire button between **`D0`** and **`GND`**.
+
 ### LiPo Battery (3.7V Single-Cell) + Slide Switch
 - Solder LiPo **`–` (Black)** to **`BAT-`** on the underside of the board.
 - Solder LiPo **`+` (Red)** to the **middle pin (COM)** of your 3-pin slide switch, and one outer switch pin to **`BAT+`** on the underside of the board.
@@ -63,11 +69,19 @@ See [wiring_diagram.png](wiring_diagram.png) and [perfboard_layout.png](perfboar
 
 ---
 
-## 4. Physical & Motion Controls
-- **Double-tap (knock twice on case)** *(or short-press `BOOT`)*: Dismiss active alert / timer alarm, or cycle **Desk Bot → Clock → Steps → Timer/Stopwatch → Photos**.
-- **Shake**:
-  - In **Desk Bot** mode: Dizzy reaction.
+## 4. Physical, Touch (`D0`) & Motion Controls
+- **Touch Sensor (`D0` / `GPIO 1`) — Single Touch**:
+  - Alert / Timer Alarm active: Dismiss immediately.
+  - In **Desk Bot** mode: **Pet Mochi!** (triggers heart-eyes + rosy blush reaction).
   - In **Clock** mode: Cycle through all **5 Clock Faces** (including your Custom Clock Face).
-  - In **Timer / Stopwatch** mode: Start / Pause stopwatch or timer.
+  - In **Timer / Stopwatch** mode: **Instant Start / Pause**.
+  - In **Steps** mode: Open Stopwatch / Timer.
   - In **Photos** mode: Next uploaded image.
+- **Touch Sensor (`D0`) — Double Touch**: Cycle **Desk Bot → Clock → Steps → Timer/Stopwatch → Photos**.
+- **Touch Sensor (`D0`) — Long Hold (~0.85s)**:
+  - In **Timer / Stopwatch** mode: Reset, or toggle **Stopwatch ↔ Countdown Timer** when stopped at zero.
+  - In **Clock** mode: Toggle **12h AM/PM ↔ 24h** format.
+  - In **Desk Bot / Steps / Photos**: Jump straight into **Stopwatch / Timer**.
+- **Double-tap case (MPU-6050)** *(or short-press `BOOT`)*: Dismiss alert/alarm, or cycle **Desk Bot → Clock → Steps → Timer/Stopwatch → Photos**.
+- **Shake**: Dizzy reaction (Desk Bot), next Clock Face (Clock), Start/Pause (Timer/Stopwatch), next photo (Photos).
 - **Long-press `BOOT` (~1.1s)**: Cycle Clock Face (in Clock mode), Reset Stopwatch/Timer (in Timer mode), or show Bluetooth status.

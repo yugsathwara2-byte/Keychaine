@@ -45,6 +45,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.delay
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
@@ -297,15 +298,18 @@ fun DeskBotTab(ble: BleManager, status: KeychainStatus) {
                     ) {
                         Icon(Icons.Default.Notifications, null, Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Send Alert")
+                        Text("Alert")
                     }
                     Button(
                         onClick = { ble.sendCommand("FIND_WATCH") },
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF31162A), contentColor = Color(0xFFF472B6))
                     ) {
                         Icon(Icons.Default.Search, null, Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(4.dp))
                         Text("Find Bot")
+                    }
+                    OutlinedButton(onClick = { ble.sendCommand("DISMISS_ALERT") }) {
+                        Text("Clear")
                     }
                 }
             }
@@ -337,21 +341,71 @@ fun DeskBotTab(ble: BleManager, status: KeychainStatus) {
 fun StopwatchTimerTab(ble: BleManager, status: KeychainStatus) {
     var customMin by remember { mutableStateOf("2") }
     var customSec by remember { mutableStateOf("0") }
+    var displayMs by remember(status.swMs, status.timerMode) { mutableLongStateOf(status.swMs) }
+
+    LaunchedEffect(status.swMs, status.swRunning, status.timerMode) {
+        displayMs = status.swMs
+        if (status.swRunning) {
+            var last = System.currentTimeMillis()
+            while (true) {
+                delay(100)
+                val now = System.currentTimeMillis()
+                val dt = now - last
+                last = now
+                displayMs = if (status.timerMode) (displayMs - dt).coerceAtLeast(0L) else (displayMs + dt)
+            }
+        }
+    }
+
+    val liveFormatted = if (status.timerMode) {
+        val tot = (displayMs + 999L) / 1000L
+        String.format("%02d:%02d", tot / 60L, tot % 60L)
+    } else {
+        val tot = displayMs / 1000L
+        val tenths = (displayMs / 100L) % 10L
+        String.format("%02d:%02d.%d", (tot / 60L) % 100L, tot % 60L, tenths)
+    }
 
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131A26))) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("STOPWATCH CONTROL", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF22D3EE))
+                    Text("STOPWATCH & TIMER", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF22D3EE))
                     Text(
                         text = (if (status.timerMode) "TIMER" else "STOPWATCH") + if (status.swRunning) " • RUNNING" else " • PAUSED",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         color = if (status.swRunning) Color(0xFF34D399) else Color(0xFF8B9BB4)
                     )
+                }
+
+                Text(
+                    text = liveFormatted,
+                    fontSize = 44.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = if (status.swRunning) Color(0xFF34D399) else Color.White
+                )
+
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { ble.sendCommand("SW:MODE") },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (!status.timerMode) Color(0xFF22D3EE) else Color(0xFF1C2638),
+                            contentColor = if (!status.timerMode) Color(0xFF041016) else Color.White
+                        )
+                    ) { Text("Stopwatch", fontSize = 12.sp) }
+                    Button(
+                        onClick = { ble.sendCommand("TIMER:${status.timerSetSec.coerceIn(5, 3600)}") },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (status.timerMode) Color(0xFF22D3EE) else Color(0xFF1C2638),
+                            contentColor = if (status.timerMode) Color(0xFF041016) else Color.White
+                        )
+                    ) { Text("Timer (${status.timerSetSec}s)", fontSize = 12.sp) }
                 }
 
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -455,7 +509,7 @@ fun ClockGalleryTab(ble: BleManager, status: KeychainStatus) {
     var layout by remember(status.customClock) { mutableIntStateOf(status.customClock.layout) }
     var ringStyle by remember(status.customClock) { mutableIntStateOf(status.customClock.ringStyle) }
     var accentColor by remember(status.customClock) { mutableStateOf(rgb565ToColor(status.customClock.color565)) }
-    var is12h by remember(status.customClock) { mutableStateOf(status.customClock.is12h) }
+    var is12h by remember(status.customClock, status.use12h) { mutableStateOf(status.use12h || status.customClock.is12h) }
     var showDate by remember(status.customClock) { mutableStateOf(status.customClock.showDate) }
     var showSteps by remember(status.customClock) { mutableStateOf(status.customClock.showSteps) }
     var showSeconds by remember(status.customClock) { mutableStateOf(status.customClock.showSeconds) }
@@ -655,6 +709,25 @@ fun ClockGalleryTab(ble: BleManager, status: KeychainStatus) {
                 DesignerToggleRow("Show Seconds", showSeconds) { showSeconds = it }
                 DesignerToggleRow("Photo Wallpaper Background", useBgImage) { useBgImage = it }
 
+                if (useBgImage && status.images.isNotEmpty()) {
+                    Text("SELECT WALLPAPER PHOTO", fontSize = 11.sp, color = Color(0xFF8B9BB4))
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        status.images.forEachIndexed { idx, img ->
+                            val picked = status.galleryIdx == idx
+                            OutlinedButton(
+                                onClick = { ble.sendCommand("BG:$idx") },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = if (picked) "✓ $img (Active Wallpaper)" else img,
+                                    color = if (picked) Color(0xFF22D3EE) else Color.White,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+                    }
+                }
+
                 Button(
                     onClick = {
                         val c565 = colorToRgb565(accentColor)
@@ -664,7 +737,7 @@ fun ClockGalleryTab(ble: BleManager, status: KeychainStatus) {
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Apply Custom Watch Face", fontWeight = FontWeight.Bold)
+                    Text("Apply Custom Clock Face", fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -805,12 +878,16 @@ fun StepsTab(ble: BleManager, status: KeychainStatus) {
     val km = String.format("%.2f", status.steps * 0.00072)
     val kcal = (status.steps * 0.04).toInt()
 
+    val pct = if (status.goal > 0) (status.steps.toFloat() / status.goal.toFloat()).coerceIn(0f, 1f) else 0f
+
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131A26))) {
             Column(Modifier.fillMaxWidth().padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("${status.steps}", fontSize = 44.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF34D399))
-                Text("STEPS TODAY • GOAL ${status.goal}", fontSize = 12.sp, color = Color(0xFF8B9BB4))
-                Spacer(Modifier.height(8.dp))
+                Text("STEPS TODAY • GOAL ${status.goal} (${(pct * 100).toInt()}%)", fontSize = 12.sp, color = Color(0xFF8B9BB4))
+                Spacer(Modifier.height(10.dp))
+                LinearProgressIndicator(progress = { pct }, modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)))
+                Spacer(Modifier.height(10.dp))
                 Text("$km km  •  $kcal kcal", fontSize = 15.sp, color = Color(0xFF22D3EE))
             }
         }

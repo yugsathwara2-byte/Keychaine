@@ -125,9 +125,12 @@ void PetUi::renderPet(const ImuData& imu, UiState& state, uint32_t nowMs) {
 
   _canvas->drawCircle(120, 120, 117, 0x1082);
 
-  // Smooth tilt-tracking eye offset (-18..+18 px)
+  // Smooth tilt-tracking eye offset (-18..+18 px) + gentle idle breathing
   float targetX = constrain(imu.roll * 0.45f * EYE_DIR_X, -18.0f, 18.0f);
   float targetY = constrain(-imu.pitch * 0.40f * EYE_DIR_Y, -14.0f, 14.0f);
+  if (state.mood == MOOD_NORMAL || state.mood == MOOD_HAPPY || state.mood == MOOD_LOVE) {
+    targetY += sinf(nowMs * 0.0026f) * 2.2f;
+  }
   if (state.mood == MOOD_DIZZY) {
     targetX = sinf(nowMs * 0.02f) * 10.0f;
     targetY = cosf(nowMs * 0.025f) * 8.0f;
@@ -449,11 +452,27 @@ void PetUi::renderCustomClock(const struct tm& tmNow, const UiState& state, uint
 
   // Layout: 0=Digital, 1=Analog, 2=Hybrid (Analog + Digital pill)
   if (cfg.layout == 1 || cfg.layout == 2) {
-    if (hasBg) _canvas->fillCircle(120, 120, 6, COL_BG);
+    // Subtle 12-hour markers for clean analog legibility
+    for (int i = 0; i < 12; i++) {
+      float a = (i * 30.0f - 90.0f) * 0.0174533f;
+      int16_t mx = 120 + (int16_t)(cosf(a) * 96);
+      int16_t my = 120 + (int16_t)(sinf(a) * 96);
+      if (hasBg) _canvas->fillCircle(mx, my, (i % 3 == 0) ? 4 : 2, COL_BG);
+      _canvas->fillCircle(mx, my, (i % 3 == 0) ? 3 : 1, (i % 3 == 0) ? acc : COL_MUTED);
+    }
+    if (hasBg) _canvas->fillCircle(120, 120, 7, COL_BG);
     float hrAng  = (((tmNow.tm_hour % 12) + tmNow.tm_min / 60.0f) * 30.0f - 90.0f) * 0.0174533f;
     float minAng = ((tmNow.tm_min + tmNow.tm_sec / 60.0f) * 6.0f - 90.0f) * 0.0174533f;
     float secAng = (tmNow.tm_sec * 6.0f - 90.0f) * 0.0174533f;
 
+    if (hasBg) {
+      for (int w = -3; w <= 3; w++) {
+        _canvas->drawLine(120 + w, 120, 120 + w + cosf(hrAng) * 53, 120 + sinf(hrAng) * 53, COL_BG);
+      }
+      for (int w = -2; w <= 2; w++) {
+        _canvas->drawLine(120 + w, 120, 120 + w + cosf(minAng) * 83, 120 + sinf(minAng) * 83, COL_BG);
+      }
+    }
     for (int w = -2; w <= 2; w++) {
       _canvas->drawLine(120 + w, 120, 120 + w + cosf(hrAng) * 52, 120 + sinf(hrAng) * 52, COL_WHITE);
     }
@@ -467,8 +486,10 @@ void PetUi::renderCustomClock(const struct tm& tmNow, const UiState& state, uint
 
     if (cfg.layout == 2) {
       _canvas->fillRoundRect(74, 144, 92, 22, 11, COL_BG);
+      _canvas->drawRoundRect(74, 144, 92, 22, 11, acc);
       char tbuf[12];
-      snprintf(tbuf, sizeof(tbuf), "%02d:%02d%s", dispHour, tmNow.tm_min, ampm);
+      if (use12) snprintf(tbuf, sizeof(tbuf), "%d:%02d%s", dispHour, tmNow.tm_min, ampm);
+      else snprintf(tbuf, sizeof(tbuf), "%02d:%02d", dispHour, tmNow.tm_min);
       drawCenteredText(tbuf, 151, 1, COL_WHITE);
     }
     if (cfg.showDate) {
@@ -481,20 +502,21 @@ void PetUi::renderCustomClock(const struct tm& tmNow, const UiState& state, uint
       _canvas->fillRoundRect(34, 62, 172, 110, 18, COL_BG);
       _canvas->drawRoundRect(34, 62, 172, 110, 18, acc);
     }
+    int16_t timeY = cfg.showDate ? 98 : 88;
     if (cfg.showDate) {
       drawCenteredText(dateBuf, 70, 2, acc);
     }
     char timeBuf[10];
     if (use12) snprintf(timeBuf, sizeof(timeBuf), "%d:%02d", dispHour, tmNow.tm_min);
     else snprintf(timeBuf, sizeof(timeBuf), "%02d:%02d", dispHour, tmNow.tm_min);
-    drawCenteredText(timeBuf, 98, 5, COL_WHITE);
+    drawCenteredText(timeBuf, timeY, 5, COL_WHITE);
 
     if (cfg.showSeconds || use12) {
       char subBuf[12];
       if (cfg.showSeconds && use12) snprintf(subBuf, sizeof(subBuf), ":%02d %s", tmNow.tm_sec, ampm);
       else if (cfg.showSeconds) snprintf(subBuf, sizeof(subBuf), ":%02d", tmNow.tm_sec);
       else snprintf(subBuf, sizeof(subBuf), "%s", ampm);
-      drawCenteredText(subBuf, 146, 2, acc);
+      drawCenteredText(subBuf, timeY + 48, 2, acc);
     }
   }
 
@@ -513,11 +535,18 @@ void PetUi::renderStopwatch(const UiState& state, uint32_t nowMs) {
   if (state.timerMode) {
     bool alertPulse = state.timerDone && ((nowMs / 250) % 2 == 0);
     uint16_t col = state.timerDone ? (alertPulse ? COL_AMBER : COL_PINK) : (state.swRunning ? COL_CYAN : COL_MUTED);
+    if (state.timerDone) {
+      _canvas->drawCircle(120, 120, 118, col);
+    }
     drawArcRing(120, 120, 108, 10, 0, 360, COL_DARK_RING);
     float pct = state.timerSetMs > 0 ? (float)state.timerLeftMs / (float)state.timerSetMs : 0.0f;
     if (pct > 0.0f) drawArcRing(120, 120, 108, 10, -90.0f, pct * 360.0f, col);
 
-    drawCenteredText(state.timerDone ? "TIME UP!" : "TIMER", 58, 2, col);
+    drawCenteredText(state.timerDone ? "TIME UP!" : "TIMER", 54, 2, col);
+    uint32_t setSec = state.timerSetMs / 1000;
+    char setBuf[16];
+    snprintf(setBuf, sizeof(setBuf), "SET %02lu:%02lu", (unsigned long)(setSec / 60), (unsigned long)(setSec % 60));
+    drawCenteredText(setBuf, 76, 1, COL_MUTED);
     uint32_t totalSec = (state.timerLeftMs + 999) / 1000;
     char tbuf[12];
     snprintf(tbuf, sizeof(tbuf), "%02lu:%02lu", (unsigned long)(totalSec / 60), (unsigned long)(totalSec % 60));

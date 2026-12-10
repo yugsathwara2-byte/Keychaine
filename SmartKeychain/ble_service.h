@@ -57,7 +57,7 @@ private:
 
   // Fixed-size command queue (zero heap alloc inside critical sections)
   static constexpr int CMD_QUEUE_CAP = 8;
-  static constexpr int CMD_MAX_LEN   = 64;
+  static constexpr int CMD_MAX_LEN   = 80;
   char _cmdQueue[CMD_QUEUE_CAP][CMD_MAX_LEN] = {};
   volatile int _cmdHead = 0;
   volatile int _cmdTail = 0;

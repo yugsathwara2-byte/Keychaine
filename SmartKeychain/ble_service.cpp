@@ -321,19 +321,29 @@ void BleService::processCommand(const String& raw) {
   } else if (cmd.startsWith("SW:")) {
     String sub = cmd.substring(3);
     _ui->mode = MODE_STOPWATCH;
-    _ui->timerMode = false;
-    _ui->timerDone = false;
-    if (sub == "START") {
+    if (sub == "MODE") {
+      _ui->timerMode = false;
+      _ui->timerDone = false;
+    } else if (sub == "START") {
+      _ui->timerDone = false;
       _ui->swRunning = true;
       _ui->swLastTickMs = millis();
     } else if (sub == "PAUSE") {
       _ui->swRunning = false;
     } else if (sub == "RESET") {
       _ui->swRunning = false;
-      _ui->swElapsedMs = 0;
+      _ui->timerDone = false;
+      if (_ui->timerMode) _ui->timerLeftMs = _ui->timerSetMs;
+      else _ui->swElapsedMs = 0;
     } else if (sub == "TOGGLE") {
-      _ui->swRunning = !_ui->swRunning;
-      _ui->swLastTickMs = millis();
+      if (_ui->timerDone) {
+        _ui->timerDone = false;
+        _ui->timerLeftMs = _ui->timerSetMs;
+        _ui->swRunning = false;
+      } else {
+        _ui->swRunning = !_ui->swRunning;
+        _ui->swLastTickMs = millis();
+      }
     }
   } else if (cmd.startsWith("TIMER:")) {
     uint32_t secs = (uint32_t)cmd.substring(6).toInt();
@@ -358,6 +368,10 @@ void BleService::processCommand(const String& raw) {
     _ui->alertBody  = "I am here!";
     _ui->findWatchFlash = true;
     _ui->alertUntilMs = millis() + 8000;
+  } else if (cmd == "DISMISS_ALERT") {
+    _ui->alertUntilMs = 0;
+    _ui->findWatchFlash = false;
+    _ui->timerDone = false;
   } else if (cmd.startsWith("MOOD:")) {
     int v = cmd.substring(5).toInt();
     _ui->mode = MODE_PET;
@@ -380,6 +394,10 @@ void BleService::processCommand(const String& raw) {
     selectGalleryIndex((int16_t)idx);
     _ui->mode = MODE_GALLERY;
     _ui->imageOverlayUntilMs = millis() + 2000;
+    if (onImageChanged) onImageChanged();
+  } else if (cmd.startsWith("BG:")) {
+    int idx = cmd.substring(3).toInt();
+    selectGalleryIndex((int16_t)idx);
     if (onImageChanged) onImageChanged();
   } else if (cmd.startsWith("DEL:")) {
     String clean = sanitizeFilename(cmd.substring(4));
@@ -487,8 +505,11 @@ String BleService::buildStatusJson() {
   json += "\"mode\":" + String((int)_ui->mode) + ",";
   json += "\"clock\":" + String((int)_ui->clockStyle) + ",";
   json += "\"fmt12\":" + String(_ui->use12h ? 1 : 0) + ",";
+  uint32_t swMs = _ui->timerMode ? _ui->timerLeftMs : _ui->swElapsedMs;
   json += "\"swRun\":" + String(_ui->swRunning ? 1 : 0) + ",";
   json += "\"tMode\":" + String(_ui->timerMode ? 1 : 0) + ",";
+  json += "\"swMs\":" + String(swMs) + ",";
+  json += "\"tSet\":" + String(_ui->timerSetMs / 1000) + ",";
   json += "\"cclk\":\"" + String(_settings->customClock.layout) + ","
         + String(_settings->customClock.accent565) + ","
         + String(_settings->customClock.ringStyle) + ","

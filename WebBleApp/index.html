@@ -85,9 +85,10 @@
         <input type="text" id="alTitle" value="Reminder" placeholder="Title" maxlength="18">
         <input type="text" id="alBody" value="Hey!" placeholder="Message" maxlength="36">
       </div>
-      <div class="grid2">
-        <button class="active" onclick="sendAlert()">Send Alert</button>
+      <div class="grid3">
+        <button class="active" onclick="sendAlert()">Alert</button>
         <button class="pink" onclick="sendCmd('FIND_WATCH')">Find Bot</button>
+        <button onclick="sendCmd('DISMISS_ALERT')">Clear</button>
       </div>
     </div>
     <div class="card">
@@ -161,18 +162,29 @@
         <label><input type="checkbox" id="ccSecs" checked> Show Seconds</label>
         <label><input type="checkbox" id="ccBg"> Photo Background</label>
       </div>
-      <button class="active" style="width:100%" onclick="applyCustomClock()">Apply Custom Watch Face</button>
+      <div style="margin-bottom:10px">
+        <label class="sub">Wallpaper Photo (when Photo Background is checked)</label>
+        <select id="ccBgPick" onchange="if(this.value!=='')sendCmd('BG:'+this.value)" style="width:100%;padding:8px;border-radius:9px;border:1px solid var(--border);background:#0d131d;color:var(--txt);margin-top:4px">
+          <option value="">(Current gallery photo)</option>
+        </select>
+      </div>
+      <button class="active" style="width:100%" onclick="applyCustomClock()">Apply Custom Clock Face</button>
     </div>
   </div>
 
   <!-- TAB 2: STOPWATCH & TIMER -->
   <div id="tab2" class="hidden">
-    <div class="card">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-        <h2 style="margin:0">Stopwatch Control</h2>
+    <div class="card" style="text-align:center">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+        <h2 style="margin:0">Stopwatch &amp; Timer</h2>
         <span class="sub" id="swState">STOPWATCH • PAUSED</span>
       </div>
-      <div class="grid3" style="margin-bottom:8px">
+      <div id="swDisplay" style="font-size:2.6rem;font-weight:800;margin:6px 0 12px">00:00.0</div>
+      <div class="grid2" style="margin-bottom:8px">
+        <button id="swModeBtn" onclick="sendCmd('SW:MODE')">Stopwatch Mode</button>
+        <button id="tmModeBtn" onclick="sendCmd('TIMER:'+curTimerSet)">Timer Mode</button>
+      </div>
+      <div class="grid3">
         <button class="mint" id="swToggleBtn" onclick="sendCmd('SW:TOGGLE')">Start / Pause</button>
         <button onclick="sendCmd('SW:RESET')">Reset</button>
         <button onclick="sendCmd('MODE:3')">Show</button>
@@ -227,6 +239,7 @@
       <h2>Fitness Step Counter</h2>
       <div style="font-size:2.6rem;font-weight:800;color:var(--mint)" id="stepVal">0</div>
       <div class="sub" id="stepExtra">0.00 km • 0 kcal • Goal 5000</div>
+      <div class="prog" style="margin-top:10px"><div id="stepBar" style="background:var(--mint)"></div></div>
     </div>
     <div class="card">
       <h2>Goal Settings</h2>
@@ -256,6 +269,25 @@ const STATUS_UUID = '1c95d5e3-d8f7-413a-bf3d-7a2e5d7be87e';
 const IMG_UUID    = 'd4e0e0d0-1a2b-11e9-ab14-d663bd873d93';
 
 let bleDev = null, chCmd = null, chStatus = null, chImg = null, loadedImg = null;
+let swLiveMs = 0, swLiveRun = false, swLiveTimer = false, curTimerSet = 60, swLastTick = Date.now();
+setInterval(()=>{
+  const now = Date.now();
+  const dt = now - swLastTick;
+  swLastTick = now;
+  if(swLiveRun){
+    swLiveMs = swLiveTimer ? Math.max(0, swLiveMs - dt) : (swLiveMs + dt);
+  }
+  const el = document.getElementById('swDisplay');
+  if(!el) return;
+  if(swLiveTimer){
+    const s = Math.ceil(swLiveMs/1000);
+    el.textContent = `${String(Math.floor(s/60)).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`;
+  } else {
+    const s = Math.floor(swLiveMs/1000), t = Math.floor((swLiveMs%1000)/100);
+    el.textContent = `${String(Math.floor(s/60)%100).padStart(2,'0')}:${String(s%60).padStart(2,'0')}.${t}`;
+  }
+  el.style.color = swLiveRun ? 'var(--mint)' : 'var(--txt)';
+}, 100);
 const cvs = document.getElementById('cropCvs');
 const ctx = cvs.getContext('2d', {willReadFrequently:true});
 const enc = new TextEncoder(), dec = new TextDecoder();
@@ -325,6 +357,11 @@ async function applyCustomClock(){
   toast('Custom watch face applied!');
 }
 
+function rgb565ToHex(c){
+  const r = Math.round(((c>>11)&0x1F)*255/31), g = Math.round(((c>>5)&0x3F)*255/63), b = Math.round((c&0x1F)*255/31);
+  return '#'+[r,g,b].map(v=>v.toString(16).padStart(2,'0')).join('');
+}
+
 function applyStatus(txt){
   try{
     const d = JSON.parse(txt);
@@ -333,22 +370,38 @@ function applyStatus(txt){
     document.getElementById('fmt24Btn').classList.toggle('active', !d.fmt12);
     document.getElementById('fmt12Btn').classList.toggle('active', !!d.fmt12);
     document.getElementById('swState').textContent = (d.tMode ? 'TIMER' : 'STOPWATCH') + (d.swRun ? ' • RUNNING' : ' • PAUSED');
+    swLiveMs = d.swMs || 0; swLiveRun = !!d.swRun; swLiveTimer = !!d.tMode; curTimerSet = d.tSet || 60; swLastTick = Date.now();
+    document.getElementById('swModeBtn').classList.toggle('active', !d.tMode);
+    document.getElementById('tmModeBtn').classList.toggle('active', !!d.tMode);
+    document.getElementById('tmModeBtn').textContent = `Timer (${curTimerSet}s)`;
     if (d.cclk) {
       const p = d.cclk.split(',');
       if (p.length >= 8) {
         document.getElementById('ccLayout').value = p[0];
+        document.getElementById('ccColor').value = rgb565ToHex(Number(p[1])||2047);
         document.getElementById('ccRing').value = p[2];
-        document.getElementById('cc12h').checked = Number(p[3])===1;
+        document.getElementById('cc12h').checked = !!(d.fmt12 || Number(p[3])===1);
         document.getElementById('ccDate').checked = Number(p[4])!==0;
         document.getElementById('ccSteps').checked = Number(p[5])!==0;
         document.getElementById('ccSecs').checked = Number(p[6])!==0;
         document.getElementById('ccBg').checked = Number(p[7])===1;
       }
     }
+    const pct = d.goal > 0 ? Math.min(100, Math.round((d.steps/d.goal)*100)) : 0;
     document.getElementById('stepVal').textContent = d.steps;
     document.getElementById('goalInp').value = d.goal;
-    document.getElementById('stepExtra').textContent = `${(d.steps*0.00072).toFixed(2)} km • ${Math.floor(d.steps*0.04)} kcal • Goal ${d.goal}`;
+    document.getElementById('stepExtra').textContent = `${(d.steps*0.00072).toFixed(2)} km • ${Math.floor(d.steps*0.04)} kcal • Goal ${d.goal} (${pct}%)`;
+    document.getElementById('stepBar').style.width = pct + '%';
     document.getElementById('fsInfo').textContent = `${d.fsUsed}/${d.fsTot} KB`;
+
+    const bgPick = document.getElementById('ccBgPick');
+    bgPick.innerHTML = '<option value="">(Current gallery photo)</option>';
+    d.imgs.forEach((im, idx)=>{
+      const opt = document.createElement('option');
+      opt.value = idx; opt.textContent = im + (d.gIdx===idx ? ' ✓' : '');
+      if (d.gIdx===idx) opt.selected = true;
+      bgPick.appendChild(opt);
+    });
 
     const list = document.getElementById('imgList');
     list.innerHTML = d.imgs.length ? '' : '<div class="sub">No images yet.</div>';

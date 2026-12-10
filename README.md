@@ -78,7 +78,7 @@ You have a completely free RTC/Touch pin **`D0` (`GPIO 1` / `T1`)**! Default in 
   - In **Steps** mode: Open Stopwatch / Timer.
   - In **Photos** mode: Next uploaded image.
 - **Touch Sensor (`D0`) — Double Touch**: Cycle **Desk Bot → Clock → Steps → Timer/Stopwatch → Photos**.
-- **Touch Sensor (`D0`) — Long Hold (~0.85s)**:
+- **Touch Sensor (`D0`) — Long Hold (~0.8s)**:
   - In **Timer / Stopwatch** mode: Reset, or toggle **Stopwatch ↔ Countdown Timer** when stopped at zero.
   - In **Clock** mode: Toggle **12h AM/PM ↔ 24h** format.
   - In **Desk Bot / Steps / Photos**: Jump straight into **Stopwatch / Timer**.

@@ -84,4 +84,5 @@ You have a completely free RTC/Touch pin **`D0` (`GPIO 1` / `T1`)**! Default in 
   - In **Desk Bot / Steps / Photos**: Jump straight into **Stopwatch / Timer**.
 - **Double-tap case (MPU-6050)** *(or short-press `BOOT`)*: Dismiss alert/alarm, or cycle **Desk Bot → Clock → Steps → Timer/Stopwatch → Photos**.
 - **Shake**: Dizzy reaction (Desk Bot), next Clock Face (Clock), Start/Pause (Timer/Stopwatch), next photo (Photos).
-- **Long-press `BOOT` (~1.1s)**: Cycle Clock Face (in Clock mode), Reset Stopwatch/Timer (in Timer mode), or show Bluetooth status.
+- **Long-press `BOOT` (~1.0s)**: Cycle Clock Face (in Clock mode), Reset Stopwatch/Timer (in Timer mode), or show Bluetooth status.
+- **Charging Sleep Mode (Hold `BOOT` ~2.6s OR tap `Enter Charging Sleep Mode` in App)**: Sleeps Display (`SLPIN`), MPU-6050 (`5 µA`), BLE, and ESP32-S3 while plugged in to charge; press `BOOT` or tap the TTP223 (`D0`) to wake.

@@ -372,6 +372,9 @@ void BleService::processCommand(const String& raw) {
     }
   } else if (cmd == "RESET_STEPS") {
     if (onResetSteps) onResetSteps();
+  } else if (cmd == "CHARGE_MODE" || cmd == "SLEEP_NOW") {
+    if (onChargingSleepRequested) onChargingSleepRequested();
+    return;
   } else if (cmd.startsWith("SHOW:")) {
     int idx = cmd.substring(5).toInt();
     selectGalleryIndex((int16_t)idx);

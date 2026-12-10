@@ -310,6 +310,26 @@ fun DeskBotTab(ble: BleManager, status: KeychainStatus) {
                 }
             }
         }
+
+        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131A26))) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("CHARGING & POWER SLEEP", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF34D399))
+                Text(
+                    "Sleeps display, MPU-6050 & Bluetooth while charging. Press BOOT or tap Touch Sensor (D0) to wake.",
+                    fontSize = 11.sp,
+                    color = Color(0xFF94A3B8)
+                )
+                Button(
+                    onClick = { ble.sendCommand("CHARGE_MODE") },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF112E24), contentColor = Color(0xFF34D399))
+                ) {
+                    Icon(Icons.Default.BatteryChargingFull, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Enter Charging Sleep Mode", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
     }
 }
 

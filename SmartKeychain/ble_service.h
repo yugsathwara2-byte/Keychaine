@@ -36,6 +36,7 @@ public:
   std::function<void()> onResetSteps;
   std::function<void(uint8_t)> onBrightnessChanged;
   std::function<void()> onImageChanged;
+  std::function<void()> onChargingSleepRequested;
 
 private:
   void processCommand(const String& cmd);

@@ -36,8 +36,11 @@ public:
   // Polls sensor (~50 Hz recommended), updates tilt, gestures & pedometer
   void update(uint32_t nowMs);
 
-  // Configures hardware Motion Interrupt + low-power Cycle mode for ESP32-S3 deep sleep
-  void enterLowPowerMotionWake(uint8_t motThreshold, uint8_t motDurationMs = 2);
+  // Configures hardware Motion Interrupt for ESP32-S3 deep sleep
+  void enterLowPowerMotionWake(uint8_t motThreshold, uint8_t motDurationMs = 1);
+
+  // Puts MPU-6050 into true hardware SLEEP (~5 uA) for Charging Sleep Mode
+  void enterDeepOffSleep();
 
   // Clears latched hardware interrupt pin
   void clearInterrupt();

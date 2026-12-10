@@ -188,31 +188,36 @@ void Mpu6050Driver::processGestures(float magG, float gyroMag, uint32_t nowMs) {
 void Mpu6050Driver::enterLowPowerMotionWake(uint8_t motThreshold, uint8_t motDurationMs) {
   if (!_connected) return;
 
-  // 1. Wake sensor to configure registers cleanly
-  writeReg(REG_PWR_MGMT_1, 0x00);
-  delay(5);
+  // 1. Wake sensor cleanly & leave accel running (gyro off) so HPF works on all GY-521 clones
+  writeReg(REG_PWR_MGMT_1, 0x08); // TEMP_DIS = 1, continuous clock
+  writeReg(REG_PWR_MGMT_2, 0x07); // Gyro XYZ standby, Accel XYZ active
+  delay(20);
 
-  // 2. ±2g range + 5 Hz Digital High Pass Filter (filters out static gravity at any angle)
-  writeReg(REG_ACCEL_CONFIG, 0x01);
-  writeReg(REG_CONFIG, 0x00); // DLPF off for accel-only low-power wake
+  // 2. ±2g range + 5 Hz Digital High Pass Filter (filters static gravity at any angle)
+  writeReg(REG_SMPLRT_DIV, 19);   // 50 Hz accel sampling
+  writeReg(REG_CONFIG, 0x03);
+  writeReg(REG_ACCEL_CONFIG, 0x01); // ±2g, ACCEL_HPF = 5 Hz
+
+  // Wait for 5 Hz HPF to settle around 0g before arming motion interrupt
+  delay(55);
 
   // 3. Motion detection threshold & duration
   writeReg(REG_MOT_THR, motThreshold);
   writeReg(REG_MOT_DUR, motDurationMs);
-  writeReg(REG_MOT_DETECT_CT, 0x15); // ACCEL_ON_DELAY=1, MOT_COUNT=1
+  writeReg(REG_MOT_DETECT_CT, 0x15);
 
-  // 4. Latch INT active HIGH until INT_STATUS is read
+  // 4. Latch INT active HIGH until INT_STATUS is read (or ESP32 wakes)
   writeReg(REG_INT_PIN_CFG, 0x20);
+  clearInterrupt();
   writeReg(REG_INT_ENABLE, 0x40); // MOT_EN
-
-  delay(20);
-  clearInterrupt();
-
-  // 5. Enter 20 Hz Low-Power Accel-Only Cycle Mode (gyro & temp off -> ~70 uA)
-  writeReg(REG_PWR_MGMT_2, 0x87); // LP_WAKE_CTRL = 2 (20 Hz), STBY_XG/YG/ZG = 1
-  writeReg(REG_PWR_MGMT_1, 0x28); // CYCLE = 1, TEMP_DIS = 1
   delay(5);
+}
+
+void Mpu6050Driver::enterDeepOffSleep() {
+  if (!_connected) return;
+  writeReg(REG_INT_ENABLE, 0x00);
   clearInterrupt();
+  writeReg(REG_PWR_MGMT_1, 0x48); // SLEEP = 1, TEMP_DIS = 1 (~5 uA)
 }
 
 void Mpu6050Driver::clearInterrupt() {

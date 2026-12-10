@@ -24,6 +24,7 @@ struct UiState {
   bool use12h = false;     // Global 12-hour (AM/PM) vs 24-hour format
   CustomClockConfig customClock;
   bool dimming = false;
+  bool touchVisualActive = false;
   uint32_t lastStepFlashMs = 0;
 
   // Stopwatch & Timer state
@@ -68,6 +69,9 @@ public:
 
   // Shows a brief toast/splash banner (e.g. Wi-Fi info or Going to Sleep)
   void showSplash(const char* title, const char* line1, const char* line2 = nullptr, uint16_t accent = 0x07FF);
+
+  // Clears panel and puts GC9A01 display controller into hardware sleep (SLPIN + DISPOFF)
+  void sleepDisplay();
 
   // Forces gallery image reload on next render
   void invalidateImageCache();

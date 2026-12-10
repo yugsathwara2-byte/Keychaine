@@ -61,7 +61,7 @@ constexpr char TIMEZONE_POSIX[] = "IST-5:30";
 constexpr uint32_t DEFAULT_DIM_MS        = 15000;  // Dim screen after 15s idle
 constexpr uint32_t DEFAULT_SLEEP_MS      = 35000;  // Deep sleep after 35s idle (when BLE disconnected)
 constexpr uint8_t  DEFAULT_BRIGHTNESS    = 210;    // 0-255
-constexpr uint8_t  DEFAULT_MOT_THRESHOLD = 18;     // ~36 mg wake sensitivity (1 LSB ≈ 2 mg)
+constexpr uint8_t  DEFAULT_MOT_THRESHOLD = 6;      // ~12 mg wake sensitivity (1 LSB ≈ 2 mg)
 constexpr uint32_t DEFAULT_STEP_GOAL     = 5000;
 
 // ============================================================

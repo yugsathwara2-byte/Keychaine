@@ -43,9 +43,12 @@ uint32_t splashUntilMs    = 0;
 bool     btnWasDown       = false;
 uint32_t btnDownMs        = 0;
 bool     btnLongHandled   = false;
+bool     btnChargeHandled = false;
+bool     pendingChargeSleep = false;
 
 // Touch Sensor / External Button tracking (D0 / GPIO1)
 uint32_t touchBaseline    = 25000;
+int      touchActiveLevel = HIGH;
 bool     touchIsDown      = false;
 uint8_t  touchDebCnt      = 0;
 uint32_t touchDownMs      = 0;
@@ -119,26 +122,48 @@ void syncRtcFromState() {
   rtcBootMagic   = BOOT_MAGIC;
 }
 
-void enterDeepSleep() {
-  Serial.println("[Power] Entering deep sleep...");
+void enterDeepSleep(bool chargingMode = false) {
+  Serial.printf("[Power] Entering deep sleep (%s)...\n", chargingMode ? "CHARGING" : "IDLE");
   syncRtcFromState();
   saveToNvs();
   ble.stop();
 
-  ui.showSplash("SLEEPING", "Move to wake", nullptr, 0x52AA);
-  delay(450);
+  if (chargingMode) {
+    ui.showSplash("CHARGING", "Components Sleep", "Press BOOT or Touch", 0x2F54);
+    delay(1100);
+    imu.enterDeepOffSleep();
+  } else {
+    ui.showSplash("SLEEPING", "Move / Touch / BOOT", "to wake up", 0x52AA);
+    delay(450);
+    imu.enterLowPowerMotionWake(DEFAULT_MOT_THRESHOLD, 1);
+  }
+
   ui.setBrightness(0);
+  ui.sleepDisplay();
 
-  // Put MPU6050 into 20 Hz low-power cycle mode with Motion Interrupt on INT pin
-  imu.enterLowPowerMotionWake(DEFAULT_MOT_THRESHOLD, 2);
+  // Keep RTC peripheral power ON so internal pulldowns/pullups remain active during sleep
+  esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON);
 
-  // Wake on MPU6050 INT rising HIGH (RTC GPIO4)
-  esp_sleep_enable_ext0_wakeup((gpio_num_t)PIN_MPU_INT, 1);
+  // Always allow built-in BOOT button (GPIO0 = LOW) to wake
+  esp_sleep_enable_ext0_wakeup((gpio_num_t)PIN_BTN_MODE, 0);
 
-#ifdef ESP_EXT1_WAKEUP_ANY_LOW
-  // Also allow waking via built-in BOOT button (GPIO0) on Core 3.x
-  esp_sleep_enable_ext1_wakeup(1ULL << PIN_BTN_MODE, ESP_EXT1_WAKEUP_ANY_LOW);
-#endif
+  // Wake via EXT1 (ANY_HIGH) for MPU6050 INT (idle sleep) and active-HIGH TTP223 touch
+  uint64_t ext1Mask = 0ULL;
+  if (!chargingMode) {
+    ext1Mask |= (1ULL << PIN_MPU_INT);
+  }
+  if (TOUCH_SENSOR_MODE == 1 && touchActiveLevel == HIGH) {
+    ext1Mask |= (1ULL << PIN_TOUCH_BTN);
+  }
+  if (ext1Mask != 0ULL) {
+    esp_sleep_enable_ext1_wakeup(ext1Mask, ESP_EXT1_WAKEUP_ANY_HIGH);
+  }
+
+  // Wait until BOOT / touch are released so we don't wake immediately
+  while (digitalRead(PIN_BTN_MODE) == LOW) delay(15);
+  if (TOUCH_SENSOR_MODE == 1 && touchActiveLevel == HIGH) {
+    while (digitalRead(PIN_TOUCH_BTN) == HIGH) delay(15);
+  }
 
   esp_deep_sleep_start();
 }
@@ -169,12 +194,16 @@ void handleButton(uint32_t nowMs) {
     btnWasDown = true;
     btnDownMs = nowMs;
     btnLongHandled = false;
+    btnChargeHandled = false;
     lastActivityMs = nowMs;
   } else if (down && btnWasDown) {
-    // Long press (~1.1s) cycles Clock Style (in Clock mode) or shows BLE status
-    if (!btnLongHandled && (nowMs - btnDownMs >= 1100)) {
+    if (!btnLongHandled && (nowMs - btnDownMs >= 1000)) {
       btnLongHandled = true;
       handleLongPress();
+    } else if (!btnChargeHandled && (nowMs - btnDownMs >= 2600)) {
+      // Holding BOOT ~2.6s from any screen puts everything into Charging Sleep Mode
+      btnChargeHandled = true;
+      enterDeepSleep(true);
     }
   } else if (!down && btnWasDown) {
     btnWasDown = false;
@@ -197,9 +226,26 @@ void handleButton(uint32_t nowMs) {
 
 void initTouchSensor() {
   if (TOUCH_SENSOR_MODE == 1) {
+    // Auto-detect TTP223 idle output polarity (Active-HIGH default vs Active-LOW pad-A)
     pinMode(PIN_TOUCH_BTN, INPUT_PULLDOWN);
+    delay(8);
+    int hiCount = 0;
+    for (int i = 0; i < 8; i++) {
+      if (digitalRead(PIN_TOUCH_BTN) == HIGH) hiCount++;
+      delay(2);
+    }
+    if (hiCount >= 7) {
+      pinMode(PIN_TOUCH_BTN, INPUT_PULLUP);
+      touchActiveLevel = LOW;
+    } else {
+      pinMode(PIN_TOUCH_BTN, INPUT_PULLDOWN);
+      touchActiveLevel = HIGH;
+    }
+    Serial.printf("[Touch] TTP223 ready on D0 (GPIO%d, active=%s)\n",
+                  PIN_TOUCH_BTN, touchActiveLevel == HIGH ? "HIGH" : "LOW");
   } else if (TOUCH_SENSOR_MODE == 2) {
     pinMode(PIN_TOUCH_BTN, INPUT_PULLUP);
+    touchActiveLevel = LOW;
   } else {
     uint64_t sum = 0;
     for (int i = 0; i < 16; i++) {
@@ -212,7 +258,7 @@ void initTouchSensor() {
 }
 
 bool readTouchSample() {
-  if (TOUCH_SENSOR_MODE == 1) return digitalRead(PIN_TOUCH_BTN) == HIGH;
+  if (TOUCH_SENSOR_MODE == 1) return digitalRead(PIN_TOUCH_BTN) == touchActiveLevel;
   if (TOUCH_SENSOR_MODE == 2) return digitalRead(PIN_TOUCH_BTN) == LOW;
 
   uint32_t val = (uint32_t)touchRead(PIN_TOUCH_BTN);
@@ -321,7 +367,7 @@ void onTouchLongHold(uint32_t nowMs) {
 }
 
 void handleTouchSensor(uint32_t nowMs) {
-  if (nowMs - touchLastPollMs < 12) return;
+  if (nowMs - touchLastPollMs < 10) return;
   touchLastPollMs = nowMs;
 
   bool raw = readTouchSample();
@@ -329,8 +375,11 @@ void handleTouchSensor(uint32_t nowMs) {
     if (++touchDebCnt < 2) return;
     touchDebCnt = 0;
     touchIsDown = raw;
+    uiState.touchVisualActive = touchIsDown;
+    lastFrameMs = 0; // Immediate UI feedback on touch press/release
 
     if (touchIsDown) {
+      Serial.println("[Touch] DOWN");
       touchDownMs = nowMs;
       touchLongHandled = false;
       lastActivityMs = nowMs;
@@ -338,10 +387,10 @@ void handleTouchSensor(uint32_t nowMs) {
         uiState.dimming = false;
         ui.setBrightness(settings.brightness);
       }
-    } else if (!touchLongHandled && (nowMs - touchDownMs >= 25)) {
+    } else if (!touchLongHandled && (nowMs - touchDownMs >= 15)) {
       if (uiState.mode == MODE_STOPWATCH) {
         // Instant 0ms Start/Pause on tap; double-tap still switches mode cleanly
-        if (touchPendingTap && (nowMs - touchLastTapMs <= 340)) {
+        if (touchPendingTap && (nowMs - touchLastTapMs <= 280)) {
           touchPendingTap = false;
           uiState.swRunning = !uiState.swRunning; // undo 1st tap toggle
           cycleModeNext(nowMs);
@@ -351,8 +400,9 @@ void handleTouchSensor(uint32_t nowMs) {
           onTouchSingleTap(nowMs);
         }
       } else {
-        if (touchPendingTap && (nowMs - touchLastTapMs <= 320)) {
+        if (touchPendingTap && (nowMs - touchLastTapMs <= 280)) {
           touchPendingTap = false;
+          Serial.println("[Touch] DOUBLE TAP -> Next Mode");
           cycleModeNext(nowMs);
         } else {
           touchPendingTap = true;
@@ -362,17 +412,21 @@ void handleTouchSensor(uint32_t nowMs) {
     }
   } else {
     touchDebCnt = 0;
-    if (touchIsDown && !touchLongHandled && (nowMs - touchDownMs >= 850)) {
+    if (touchIsDown && !touchLongHandled && (nowMs - touchDownMs >= 800)) {
       touchLongHandled = true;
       touchPendingTap = false;
+      Serial.println("[Touch] HOLD");
       onTouchLongHold(nowMs);
+      lastFrameMs = 0;
     }
   }
 
-  if (touchPendingTap && !touchIsDown && (nowMs - touchLastTapMs > 340)) {
+  if (touchPendingTap && !touchIsDown && (nowMs - touchLastTapMs > 280)) {
     touchPendingTap = false;
     if (uiState.mode != MODE_STOPWATCH) {
+      Serial.println("[Touch] SINGLE TAP");
       onTouchSingleTap(nowMs);
+      lastFrameMs = 0;
     }
   }
 }
@@ -465,7 +519,9 @@ void setup() {
   pinMode(PIN_BTN_MODE, INPUT_PULLUP);
 
   esp_sleep_wakeup_cause_t wakeCause = esp_sleep_get_wakeup_cause();
-  bool wokeFromSleep = (wakeCause == ESP_SLEEP_WAKEUP_EXT0 || wakeCause == ESP_SLEEP_WAKEUP_EXT1);
+  bool wokeFromSleep = (wakeCause == ESP_SLEEP_WAKEUP_EXT0 ||
+                        wakeCause == ESP_SLEEP_WAKEUP_EXT1 ||
+                        wakeCause == ESP_SLEEP_WAKEUP_TOUCHPAD);
 
   // Load persisted settings from NVS flash
   prefs.begin("keychain", true);
@@ -536,6 +592,9 @@ void setup() {
     syncRtcFromState();
     saveToNvs();
   };
+  ble.onChargingSleepRequested = []() {
+    pendingChargeSleep = true;
+  };
 
   if (!wokeFromSleep) {
     ui.showSplash("DESK BOT", BLE_DEVICE_NAME, "Bluetooth Ready", 0x3EBF);
@@ -578,6 +637,10 @@ void loop() {
   uint32_t nowMs = millis();
 
   ble.update(nowMs);
+  if (pendingChargeSleep) {
+    pendingChargeSleep = false;
+    enterDeepSleep(true);
+  }
   if (uiState.timeSynced && !rtcTimeSynced) {
     rtcTimeSynced = true;
   }

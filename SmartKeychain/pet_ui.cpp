@@ -106,6 +106,11 @@ void PetUi::render(const ImuData& imu, UiState& state, uint32_t nowMs) {
     state.findWatchFlash = false;
   }
 
+  if (state.touchVisualActive) {
+    _canvas->fillCircle(120, 224, 5, COL_CYAN);
+    _canvas->drawCircle(120, 224, 8, COL_WHITE);
+  }
+
   flushCanvas();
 }
 
@@ -649,6 +654,15 @@ void PetUi::showSplash(const char* title, const char* line1, const char* line2, 
   if (line2) drawCenteredText(line2, 146, 1, COL_MUTED);
   flushCanvas();
   invalidateImageCache();
+}
+
+void PetUi::sleepDisplay() {
+  if (!_display || !_canvas) return;
+  _canvas->fillScreen(COL_BG);
+  flushCanvas();
+  _display->sendCommand(GC9A01A_DISPOFF);
+  _display->sendCommand(GC9A01A_SLPIN);
+  delay(80);
 }
 
 void PetUi::drawArcRing(int16_t cx, int16_t cy, int16_t r, int16_t thickness,

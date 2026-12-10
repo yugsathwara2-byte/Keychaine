@@ -57,6 +57,7 @@ private:
   void processGestures(float magG, float gyroMag, uint32_t nowMs);
 
   uint8_t _addr = 0x68;
+  uint8_t _whoAmI = 0x68;
   int8_t  _intPin = -1;
   bool    _connected = false;
 

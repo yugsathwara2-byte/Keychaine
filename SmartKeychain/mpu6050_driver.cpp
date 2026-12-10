@@ -6,6 +6,7 @@ static constexpr uint8_t REG_SMPLRT_DIV    = 0x19;
 static constexpr uint8_t REG_CONFIG        = 0x1A;
 static constexpr uint8_t REG_GYRO_CONFIG   = 0x1B;
 static constexpr uint8_t REG_ACCEL_CONFIG  = 0x1C;
+static constexpr uint8_t REG_ACCEL_CONFIG2 = 0x1D;
 static constexpr uint8_t REG_MOT_THR       = 0x1F;
 static constexpr uint8_t REG_MOT_DUR       = 0x20;
 static constexpr uint8_t REG_INT_PIN_CFG   = 0x37;
@@ -42,8 +43,8 @@ bool Mpu6050Driver::begin(int8_t sda, int8_t scl, int8_t intPin) {
     return false;
   }
 
-  uint8_t who = readReg(REG_WHO_AM_I);
-  Serial.printf("[MPU6050] Detected at 0x%02X (WHO_AM_I=0x%02X)\n", _addr, who);
+  _whoAmI = readReg(REG_WHO_AM_I);
+  Serial.printf("[MPU6050] Detected at 0x%02X (WHO_AM_I=0x%02X)\n", _addr, _whoAmI);
 
   // Wake from sleep/cycle mode, select PLL X-gyro clock
   writeReg(REG_PWR_MGMT_1, 0x01);
@@ -188,28 +189,34 @@ void Mpu6050Driver::processGestures(float magG, float gyroMag, uint32_t nowMs) {
 void Mpu6050Driver::enterLowPowerMotionWake(uint8_t motThreshold, uint8_t motDurationMs) {
   if (!_connected) return;
 
-  // 1. Wake sensor cleanly & leave accel running (gyro off) so HPF works on all GY-521 clones
+  // 1. Wake sensor cleanly & leave accel running (gyro off)
   writeReg(REG_PWR_MGMT_1, 0x08); // TEMP_DIS = 1, continuous clock
   writeReg(REG_PWR_MGMT_2, 0x07); // Gyro XYZ standby, Accel XYZ active
   delay(20);
 
-  // 2. ±2g range + 5 Hz Digital High Pass Filter (filters static gravity at any angle)
-  writeReg(REG_SMPLRT_DIV, 19);   // 50 Hz accel sampling
-  writeReg(REG_CONFIG, 0x03);
-  writeReg(REG_ACCEL_CONFIG, 0x01); // ±2g, ACCEL_HPF = 5 Hz
+  if (_whoAmI == 0x70 || _whoAmI == 0x71) {
+    // MPU-6500 / clone variant (WHO_AM_I=0x70): uses ACCEL_INTEL_CTRL (0x69)=0xC0 & WOM_THR (4mg/LSB)
+    writeReg(REG_SMPLRT_DIV, 19);    // 50 Hz accel sampling
+    writeReg(REG_ACCEL_CONFIG, 0x00);  // ±2g
+    writeReg(REG_ACCEL_CONFIG2, 0x05); // 10 Hz accel DLPF
+    delay(40);
+    writeReg(REG_MOT_THR, max<uint8_t>(8, motThreshold)); // ~32 mg Wake-On-Motion threshold
+    writeReg(REG_MOT_DETECT_CT, 0xC0); // ACCEL_INTEL_EN (bit7) | ACCEL_INTEL_MODE compare prev (bit6)
+  } else {
+    // Classic MPU-6050 (WHO_AM_I=0x68): ±2g + 5 Hz Digital High-Pass Filter
+    writeReg(REG_SMPLRT_DIV, 19);
+    writeReg(REG_CONFIG, 0x03);
+    writeReg(REG_ACCEL_CONFIG, 0x01); // ±2g, ACCEL_HPF = 5 Hz
+    delay(55);
+    writeReg(REG_MOT_THR, motThreshold);
+    writeReg(REG_MOT_DUR, motDurationMs);
+    writeReg(REG_MOT_DETECT_CT, 0x15);
+  }
 
-  // Wait for 5 Hz HPF to settle around 0g before arming motion interrupt
-  delay(55);
-
-  // 3. Motion detection threshold & duration
-  writeReg(REG_MOT_THR, motThreshold);
-  writeReg(REG_MOT_DUR, motDurationMs);
-  writeReg(REG_MOT_DETECT_CT, 0x15);
-
-  // 4. Latch INT active HIGH until INT_STATUS is read (or ESP32 wakes)
+  // Latch INT active HIGH until INT_STATUS is read (or ESP32 wakes)
   writeReg(REG_INT_PIN_CFG, 0x20);
   clearInterrupt();
-  writeReg(REG_INT_ENABLE, 0x40); // MOT_EN
+  writeReg(REG_INT_ENABLE, 0x40); // MOT_EN / WOM_EN
   delay(5);
 }
 

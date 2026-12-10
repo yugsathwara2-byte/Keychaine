@@ -1,6 +1,7 @@
 #include <Arduino.h>
 #include <Preferences.h>
 #include <esp_sleep.h>
+#include <driver/rtc_io.h>
 #include <sys/time.h>
 #include <time.h>
 #include "config.h"
@@ -126,45 +127,52 @@ void enterDeepSleep(bool chargingMode = false) {
   Serial.printf("[Power] Entering deep sleep (%s)...\n", chargingMode ? "CHARGING" : "IDLE");
   syncRtcFromState();
   saveToNvs();
-  ble.stop();
 
   if (chargingMode) {
-    ui.showSplash("CHARGING", "Components Sleep", "Press BOOT or Touch", 0x2F54);
+    ui.showSplash("CHARGING", "Components Sleep", "Press BOOT to wake", 0x2F54);
     delay(1100);
     imu.enterDeepOffSleep();
   } else {
-    ui.showSplash("SLEEPING", "Move / Touch / BOOT", "to wake up", 0x52AA);
+    ui.showSplash("SLEEPING", "Move or BOOT", "to wake up", 0x52AA);
     delay(450);
     imu.enterLowPowerMotionWake(DEFAULT_MOT_THRESHOLD, 1);
   }
 
+  ble.stop();
+  delay(80); // Let power rail settle after BLE radio shutdown
+
   ui.setBrightness(0);
   ui.sleepDisplay();
 
-  // Keep RTC peripheral power ON so internal pulldowns/pullups remain active during sleep
+  // Wait until BOOT button is released (plus debounce) before arming wakeups
+  while (digitalRead(PIN_BTN_MODE) == LOW) delay(15);
+  delay(40);
+
+  esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
   esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON);
 
-  // Always allow built-in BOOT button (GPIO0 = LOW) to wake
+  // Built-in BOOT button (GPIO0 = LOW) wakes both Idle Sleep and Charging Mode
+  rtc_gpio_init((gpio_num_t)PIN_BTN_MODE);
+  rtc_gpio_set_direction((gpio_num_t)PIN_BTN_MODE, RTC_GPIO_MODE_INPUT_ONLY);
+  rtc_gpio_pullup_en((gpio_num_t)PIN_BTN_MODE);
+  rtc_gpio_pulldown_dis((gpio_num_t)PIN_BTN_MODE);
   esp_sleep_enable_ext0_wakeup((gpio_num_t)PIN_BTN_MODE, 0);
 
-  // Wake via EXT1 (ANY_HIGH) for MPU6050 INT (idle sleep) and active-HIGH TTP223 touch
-  uint64_t ext1Mask = 0ULL;
-  if (!chargingMode) {
-    ext1Mask |= (1ULL << PIN_MPU_INT);
-  }
-  if (TOUCH_SENSOR_MODE == 1 && touchActiveLevel == HIGH) {
-    ext1Mask |= (1ULL << PIN_TOUCH_BTN);
-  }
-  if (ext1Mask != 0ULL) {
-    esp_sleep_enable_ext1_wakeup(ext1Mask, ESP_EXT1_WAKEUP_ANY_HIGH);
-  }
-
-  // Wait until BOOT / touch are released so we don't wake immediately
-  while (digitalRead(PIN_BTN_MODE) == LOW) delay(15);
-  if (TOUCH_SENSOR_MODE == 1 && touchActiveLevel == HIGH) {
-    while (digitalRead(PIN_TOUCH_BTN) == HIGH) delay(15);
+  // Only enable MPU-6050 motion wake in normal Idle Sleep (disabled in Charging Mode!)
+  if (!chargingMode && imu.isConnected()) {
+    delay(15);
+    if (digitalRead(PIN_MPU_INT) == LOW) {
+      rtc_gpio_init((gpio_num_t)PIN_MPU_INT);
+      rtc_gpio_set_direction((gpio_num_t)PIN_MPU_INT, RTC_GPIO_MODE_INPUT_ONLY);
+      rtc_gpio_pulldown_en((gpio_num_t)PIN_MPU_INT);
+      rtc_gpio_pullup_dis((gpio_num_t)PIN_MPU_INT);
+      esp_sleep_enable_ext1_wakeup(1ULL << PIN_MPU_INT, ESP_EXT1_WAKEUP_ANY_HIGH);
+    } else {
+      Serial.println("[Power] Skipped MPU INT wake (pin stayed HIGH)");
+    }
   }
 
+  Serial.flush();
   esp_deep_sleep_start();
 }
 
@@ -516,12 +524,18 @@ void setup() {
   setenv("TZ", TIMEZONE_POSIX, 1);
   tzset();
 
+  // Release RTC IO hold/mux on wake GPIOs so standard digitalRead works reliably
+  rtc_gpio_deinit((gpio_num_t)PIN_BTN_MODE);
+  rtc_gpio_deinit((gpio_num_t)PIN_TOUCH_BTN);
+  rtc_gpio_deinit((gpio_num_t)PIN_MPU_INT);
+
   pinMode(PIN_BTN_MODE, INPUT_PULLUP);
 
   esp_sleep_wakeup_cause_t wakeCause = esp_sleep_get_wakeup_cause();
   bool wokeFromSleep = (wakeCause == ESP_SLEEP_WAKEUP_EXT0 ||
                         wakeCause == ESP_SLEEP_WAKEUP_EXT1 ||
                         wakeCause == ESP_SLEEP_WAKEUP_TOUCHPAD);
+  Serial.printf("[Boot] wakeCause=%d (wokeFromSleep=%d)\n", (int)wakeCause, wokeFromSleep ? 1 : 0);
 
   // Load persisted settings from NVS flash
   prefs.begin("keychain", true);

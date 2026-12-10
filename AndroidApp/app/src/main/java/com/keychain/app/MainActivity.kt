@@ -319,7 +319,7 @@ fun DeskBotTab(ble: BleManager, status: KeychainStatus) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("CHARGING & POWER SLEEP", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF34D399))
                 Text(
-                    "Sleeps display, MPU-6050 & Bluetooth while charging. Press BOOT or tap Touch Sensor (D0) to wake.",
+                    "Sleeps display, MPU-6050 & Bluetooth while charging. Press BOOT button once to wake back up.",
                     fontSize = 11.sp,
                     color = Color(0xFF94A3B8)
                 )

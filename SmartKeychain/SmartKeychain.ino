@@ -57,6 +57,13 @@ bool     touchLongHandled = false;
 bool     touchPendingTap  = false;
 uint32_t touchLastTapMs   = 0;
 uint32_t touchLastPollMs  = 0;
+volatile bool touchIsrPulse = false;
+
+void IRAM_ATTR onTouchPinIsr() {
+  if (digitalRead(PIN_TOUCH_BTN) == touchActiveLevel) {
+    touchIsrPulse = true;
+  }
+}
 
 void saveToNvs() {
   prefs.begin("keychain", false);
@@ -234,26 +241,16 @@ void handleButton(uint32_t nowMs) {
 
 void initTouchSensor() {
   if (TOUCH_SENSOR_MODE == 1) {
-    // Auto-detect TTP223 idle output polarity (Active-HIGH default vs Active-LOW pad-A)
-    pinMode(PIN_TOUCH_BTN, INPUT_PULLDOWN);
-    delay(8);
-    int hiCount = 0;
-    for (int i = 0; i < 8; i++) {
-      if (digitalRead(PIN_TOUCH_BTN) == HIGH) hiCount++;
-      delay(2);
-    }
-    if (hiCount >= 7) {
-      pinMode(PIN_TOUCH_BTN, INPUT_PULLUP);
-      touchActiveLevel = LOW;
-    } else {
-      pinMode(PIN_TOUCH_BTN, INPUT_PULLDOWN);
-      touchActiveLevel = HIGH;
-    }
-    Serial.printf("[Touch] TTP223 ready on D0 (GPIO%d, active=%s)\n",
-                  PIN_TOUCH_BTN, touchActiveLevel == HIGH ? "HIGH" : "LOW");
+    touchActiveLevel = TTP223_ACTIVE_LOW ? LOW : HIGH;
+    pinMode(PIN_TOUCH_BTN, TTP223_ACTIVE_LOW ? INPUT_PULLUP : INPUT_PULLDOWN);
+    attachInterrupt(digitalPinToInterrupt(PIN_TOUCH_BTN), onTouchPinIsr, CHANGE);
+    Serial.printf("[Touch] TTP223 ready on D0 (GPIO%d, active=%s, rawNow=%d)\n",
+                  PIN_TOUCH_BTN, touchActiveLevel == HIGH ? "HIGH" : "LOW",
+                  digitalRead(PIN_TOUCH_BTN));
   } else if (TOUCH_SENSOR_MODE == 2) {
-    pinMode(PIN_TOUCH_BTN, INPUT_PULLUP);
     touchActiveLevel = LOW;
+    pinMode(PIN_TOUCH_BTN, INPUT_PULLUP);
+    attachInterrupt(digitalPinToInterrupt(PIN_TOUCH_BTN), onTouchPinIsr, CHANGE);
   } else {
     uint64_t sum = 0;
     for (int i = 0; i < 16; i++) {
@@ -379,15 +376,37 @@ void handleTouchSensor(uint32_t nowMs) {
   touchLastPollMs = nowMs;
 
   bool raw = readTouchSample();
+  bool fastIsrHit = touchIsrPulse;
+  touchIsrPulse = false;
+
+  // Catch ultra-brief taps that rose and fell during a slow SPI LCD flush
+  if (!touchIsDown && !raw && fastIsrHit) {
+    Serial.printf("[Touch] FAST PULSE D0=%d\n", digitalRead(PIN_TOUCH_BTN));
+    lastActivityMs = nowMs;
+    if (uiState.dimming) {
+      uiState.dimming = false;
+      ui.setBrightness(settings.brightness);
+    }
+    if (uiState.mode == MODE_STOPWATCH) {
+      onTouchSingleTap(nowMs);
+    } else if (touchPendingTap && (nowMs - touchLastTapMs <= 280)) {
+      touchPendingTap = false;
+      cycleModeNext(nowMs);
+    } else {
+      touchPendingTap = true;
+      touchLastTapMs = nowMs;
+    }
+    lastFrameMs = 0;
+    return;
+  }
+
   if (raw != touchIsDown) {
-    if (++touchDebCnt < 2) return;
-    touchDebCnt = 0;
     touchIsDown = raw;
     uiState.touchVisualActive = touchIsDown;
     lastFrameMs = 0; // Immediate UI feedback on touch press/release
 
     if (touchIsDown) {
-      Serial.println("[Touch] DOWN");
+      Serial.printf("[Touch] DOWN (D0=%d)\n", digitalRead(PIN_TOUCH_BTN));
       touchDownMs = nowMs;
       touchLongHandled = false;
       lastActivityMs = nowMs;
@@ -395,7 +414,7 @@ void handleTouchSensor(uint32_t nowMs) {
         uiState.dimming = false;
         ui.setBrightness(settings.brightness);
       }
-    } else if (!touchLongHandled && (nowMs - touchDownMs >= 15)) {
+    } else if (!touchLongHandled && (nowMs - touchDownMs >= 10)) {
       if (uiState.mode == MODE_STOPWATCH) {
         // Instant 0ms Start/Pause on tap; double-tap still switches mode cleanly
         if (touchPendingTap && (nowMs - touchLastTapMs <= 280)) {

@@ -28,7 +28,8 @@ constexpr int8_t PIN_BTN_MODE = 0;   // Active LOW with internal pull-up
 // 1 = TTP223 capacitive touch module (VCC->3V3, GND->GND, I/O->D0, active HIGH)
 // 2 = Physical tactile push button (D0 -> GND, active LOW with INPUT_PULLUP)
 constexpr int8_t  PIN_TOUCH_BTN     = 1;
-constexpr uint8_t TOUCH_SENSOR_MODE = 1; // TTP223 module enabled on D0 (VCC->3V3, GND->GND, I/O->D0)
+constexpr uint8_t TOUCH_SENSOR_MODE = 1;     // 0=Bare D0 Touch, 1=TTP223 Module, 2=Push Button
+constexpr bool    TTP223_ACTIVE_LOW = false; // Set true ONLY if your TTP223 outputs LOW when touched (pad A bridged)
 
 // Display Dimensions & Rotation (0=0°, 1=90°, 2=180°, 3=270°)
 constexpr int16_t SCREEN_W     = 240;
